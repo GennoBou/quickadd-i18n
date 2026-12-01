@@ -23,6 +23,28 @@ import {
 import { configureProviderSecret } from "./providerSettings";
 import { countModels, describeSyncStatus } from "./syncStatus";
 
+const DELETE_PROVIDER_CONSEQUENCE = "Commands that use its models will need another model.";
+
+/**
+ * Asks before deleting a provider, from its row in the providers list or from
+ * its own page, and deletes it when confirmed. Resolves whether it was deleted.
+ */
+export async function deleteProviderAfterConfirm(
+	app: App,
+	id: string,
+	name: string,
+): Promise<boolean> {
+	const confirmed = await confirmAction(app, {
+		title: t("Delete {name}?", {
+			name: name.trim() || t("this provider"),
+		}),
+		message: t(DELETE_PROVIDER_CONSEQUENCE),
+		action: t("Delete"),
+	});
+	if (confirmed) removeProvider(id);
+	return confirmed;
+}
+
 function describeModelSource(provider: Pick<AIProvider, "modelSource">): string {
 	switch (provider.modelSource ?? "providerApi") {
 		case "modelsDev":
@@ -545,7 +567,7 @@ export class AIProviderSettingPage extends SettingPage {
 		new SettingGroup(this.containerEl).addSetting((setting) => {
 			setting
 				.setName(t("Delete provider"))
-				.setDesc(t("Commands that use its models will need another model."))
+				.setDesc(t(DELETE_PROVIDER_CONSEQUENCE))
 				.addButton((button) => {
 					button
 						.setButtonText(t("Delete"))
@@ -553,17 +575,12 @@ export class AIProviderSettingPage extends SettingPage {
 						.setCta()
 						.onClick(async () => {
 							const provider = this.provider;
-							if (!provider) return;
-							const confirmed = await confirmAction(this.app, {
-								title: t("Delete {name}?", {
-									name: provider.name.trim() || t("this provider"),
-								}),
-								message: t("Commands that use its models will need another model."),
-								action: t("Delete"),
-							});
-							if (!confirmed) return;
-							removeProvider(this.providerId);
-							this.close();
+							if (
+								provider &&
+								(await deleteProviderAfterConfirm(this.app, this.providerId, provider.name))
+							) {
+								this.close();
+							}
 						});
 				});
 		});

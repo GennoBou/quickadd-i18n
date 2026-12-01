@@ -3,7 +3,6 @@ import SettingItem from "../../components/SettingItem.svelte";
 import Dropdown from "../../components/Dropdown.svelte";
 import { t } from "src/i18n";
 
-/** Replaces ChoiceBuilder.addOnePageOverrideSetting. */
 let {
 	onePageInput = $bindable(),
 }: {
