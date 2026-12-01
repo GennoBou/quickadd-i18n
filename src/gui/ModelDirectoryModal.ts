@@ -54,7 +54,6 @@ export class ModelDirectoryModal extends Modal {
       cls: "qa-modal-title",
     });
 
-    // Search/filter
     new Setting(this.contentEl)
       .setName(t("Search"))
       .addText((text) => {
@@ -81,7 +80,6 @@ export class ModelDirectoryModal extends Modal {
         });
       });
 
-    // Mode toggle
     new Setting(this.contentEl)
       .setName(t("Import mode"))
       .setDesc(t("Add will append new models. Replace will overwrite existing models with the selected list."))
@@ -95,7 +93,6 @@ export class ModelDirectoryModal extends Modal {
         b.setButtonText(t("Import selected")).setCta().onClick(() => this.importSelected());
       });
 
-    // List container
     this.contentEl.createDiv({ cls: "qa-model-directory" });
 
     this.renderList();
