@@ -947,5 +947,6 @@
   "“New note from template” in the launcher": "ランチャーの「テンプレートから新規ノート」",
   "✓ A .js file, or a note containing a ```js code block": "✓ .js ファイル、または ```js コードブロックを含むノート",
   "✓ In your vault (not in {configDir} folder)": "✓ 保管庫内（{configDir} フォルダ外）",
-  "✓ Not in hidden folders (starting with a dot)": "✓ 隠しフォルダ（ドットで始まるもの）以外"
+  "✓ Not in hidden folders (starting with a dot)": "✓ 隠しフォルダ（ドットで始まるもの）以外",
+  "Leaves the existing file unchanged and closed, even when Open is on.": "「開く」がオンの場合でも、既存のファイルを変更せず閉じたままにします。"
 }

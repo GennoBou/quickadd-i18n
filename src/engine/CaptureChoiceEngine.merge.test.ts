@@ -57,7 +57,8 @@ vi.mock("../utils/vaultQueries", () => ({
 	getMarkdownFilesWithTag: vi.fn(async () => []),
 	isFolder: vi.fn(() => false),
 }));
-vi.mock("../utils/templaterIntegration", () => ({
+vi.mock("../utils/templaterIntegration", async (importOriginal) => ({
+	...(await importOriginal<object>()),
 	isTemplaterTriggerOnCreateEnabled: vi.fn(() => false),
 	jumpToNextTemplaterCursorIfPossible: vi.fn(),
 	overwriteTemplaterOnce: vi.fn(),
@@ -164,6 +165,7 @@ const createEngine = ({
 		},
 		workspace: {
 			getActiveFile: vi.fn(() => null),
+			getMostRecentLeaf: () => null,
 			getActiveViewOfType: vi.fn(() => null),
 			getLeavesOfType: vi.fn(() => []),
 		},
