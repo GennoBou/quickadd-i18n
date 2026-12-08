@@ -1,10 +1,14 @@
 import { ValueFormatter } from "./valueFormatter";
+import { stripCursorMarkers } from "../utils/capturePlacement";
+import { unescapePipesInTokens } from "../utils/pipeEscapes";
+import { restoreUserText } from "./helpers/userText";
+import type { PromptScopeKind } from "./promptScope";
 import { replaceDateInString, replaceTimeInString, replaceDateVariableInString, renderStoredDateVariable, getDateVariableFormat } from "./helpers/dateTokens";
 import { decodeDateToken, defaultDateVariableFormat } from "../utils/dateTokenCodec";
 import { findInlineScriptSpans } from "../utils/inlineScriptSpans";
 import { replaceCurrentFileTokens, type CurrentFileTokenOptions } from "./helpers/currentFileTokens";
 import { TFile } from "obsidian";
-import { FILE_REGEX, MACRO_REGEX, MATH_VALUE_REGEX, TEMPLATE_REGEX, FIELD_VAR_REGEX_WITH_FILTERS, FIELD_VARIABLE_PREFIX, SELECTED_REGEX, CLIPBOARD_REGEX, RANDOM_REGEX, PROPERTY_REGEX, MAX_TEMPLATE_INCLUSION_DEPTH } from "../constants";
+import { TITLE_REGEX, FILE_REGEX, MACRO_REGEX, MATH_VALUE_REGEX, TEMPLATE_REGEX, FIELD_VAR_REGEX_WITH_FILTERS, FIELD_VARIABLE_PREFIX, SELECTED_REGEX, CLIPBOARD_REGEX, RANDOM_REGEX, PROPERTY_REGEX, MAX_TEMPLATE_INCLUSION_DEPTH } from "../constants";
 import {
 	decodeFileValue,
 	fileLinkNameFromPath,
@@ -15,8 +19,9 @@ import { renderStoredFileValue } from "./helpers/fileTokenRendering";
 import { getPeriodicNoteSettings, PERIODIC_NOTE_REGEX, type Period, periodicNoteLink, periodicNotePath } from "../utils/periodicNotes";
 import type { RunClocks } from "../types/dateOrigin";
 import type { IDateParser } from "../parsers/IDateParser";
-import { escapeValueInsideQuotedYamlScalar } from "../utils/yamlScalarQuoting";
+import { escapeValueInsideQuotedYamlScalar, quoteYamlDouble, shouldQuoteTextScalar } from "../utils/yamlScalarQuoting";
 import { FieldSuggestionParser } from "../utils/FieldSuggestionParser";
+import { applyFieldOutput } from "../utils/fieldLinks";
 import { parseMacroToken } from "../utils/macroSyntax";
 import { resolveExistingVariableKey } from "../utils/valueSyntax";
 import { stringifyPropertyTokenValue } from "../utils/propertyCaptureFormat";
@@ -52,6 +57,118 @@ export abstract class Formatter extends ValueFormatter {
 	}
 
 	protected abstract format(input: string): Promise<string>;
+
+	/**
+	 * Every pass a format string goes through, in the order the run applies
+	 * them. The run and the file-name preview both format through here. They
+	 * differ in where a pass gets its value (a prompt or a stand-in, an engine
+	 * or an inert read), never in which passes run or in what order.
+	 */
+	protected async formatTokens(input: string): Promise<string> {
+		return this.formatScalarTokens(await this.expandCodeAndIncludes(input));
+	}
+
+	/** The stage that runs code: inline scripts, macros, included templates, and global snippets. */
+	protected async expandCodeAndIncludes(input: string): Promise<string> {
+		// {{MACRO:}} is read in this stage, so its options must be decoded first.
+		let output = unescapePipesInTokens(input);
+
+		output = await this.replaceInlineJavascriptInString(output);
+		output = await this.replaceMacrosInString(output);
+		output = await this.expandTemplateIncludes(output);
+		// Expand global variables early so injected snippets can be further formatted
+		return this.replaceGlobalVarInString(output);
+	}
+
+	protected async formatScalarTokens(input: string): Promise<string> {
+		let output = input;
+		output = this.replaceDateInString(output);
+		output = this.replaceTimeInString(output);
+		output = await this.replaceValueInString(output);
+		output = await this.replaceSelectedInString(output);
+		output = await this.replaceClipboardInString(output);
+		output = await this.replaceDateVariableInString(output);
+		output = await this.replaceVariableInString(output);
+		output = await this.replaceFieldVarInString(output);
+		output = await this.replaceFileInString(output);
+		output = await this.replaceMathValueInString(output);
+		output = this.replaceRandomInString(output);
+		// PROPERTY last so seeded property text is never re-scanned as format
+		// tokens. Scripts, macros and globals above can still inject the token.
+		if (!this.defersPropertyExpansion()) {
+			output = this.replacePropertyInString(output);
+		}
+
+		return this.keepsCursorMarkers() ? output : stripCursorMarkers(output);
+	}
+
+	/**
+	 * Formats a file path. `scope` says what the path is, so a `{{VALUE}}` inside
+	 * it can name itself at prompt time.
+	 */
+	async formatFileName(
+		input: string,
+		scope: PromptScopeKind = "generic",
+	): Promise<string> {
+		// {{title}} in a file name would recurse.
+		if (TITLE_REGEX.test(input)) this.rejectCircularTitle();
+
+		let output = await this.withPromptScope(scope, input, () =>
+			this.formatTokens(input),
+		);
+		// Expanded values can introduce {{title}}, so repeat the circular-title check after formatting.
+		if (TITLE_REGEX.test(output)) this.rejectCircularTitle();
+		// Resolve contextual tokens in one pass; missing active-folder paths must abort rather than retarget writes.
+		output = this.replaceCurrentFileTokensInString(output, {
+			fileName: true,
+			folder: true,
+			activeFolder: "path",
+		});
+		return restoreUserText(output);
+	}
+
+	/**
+	 * The current-note tokens note content resolves and a path leaves alone:
+	 * links and `{{title}}`. An included template's body is content wherever it
+	 * is spliced in.
+	 */
+	protected replaceContentFileTokens(input: string): string {
+		// A single contextual pass preserves token-looking replacement text. Content may strip optional missing tokens.
+		return this.replaceCurrentFileTokensInString(input, {
+			links: true,
+			fileName: true,
+			folder: true,
+			activeFolder: "content",
+			title: true,
+		});
+	}
+
+	/** Runs the inline scripts in the text. A formatter that runs no code leaves them as written. */
+	protected async replaceInlineJavascriptInString(input: string): Promise<string> {
+		return input;
+	}
+
+	/** Splices in each `{{TEMPLATE:}}` body. */
+	protected async expandTemplateIncludes(input: string): Promise<string> {
+		return this.replaceTemplateInString(input);
+	}
+
+	/** True while the caller expands `{{PROPERTY}}` itself, after its later passes. */
+	protected defersPropertyExpansion(): boolean {
+		return false;
+	}
+
+	/** True when the caller places the cursor and so needs the `{{CURSOR}}` markers left in. */
+	protected keepsCursorMarkers(): boolean {
+		return false;
+	}
+
+	/** `{{title}}` is derived from the file name, so a file name cannot hold it. The run stops here. */
+	protected rejectCircularTitle(): void {
+		throw new Error(
+			"{{title}} cannot be used in file names as it would create a circular dependency. The title is derived from the filename itself.",
+		);
+	}
 
 	protected async replaceGlobalVarInString(input: string): Promise<string> {
 		return expandGlobalVariables(input, this.plugin?.settings?.globalVariables);
@@ -129,8 +246,13 @@ export abstract class Formatter extends ValueFormatter {
 			FILENAMECURRENT: () => this.getCurrentFileName(),
 			FOLDER: () => this.targetFolderPath ?? "",
 			FOLDERCURRENT: () => this.getCurrentFolderPath(),
-			TITLE: () => this.getVariableValue("title"),
+			TITLE: () => this.getTitle(),
 		}, this.linkToCurrentFileBehavior, (inApp) => this.missingCurrentNoteMessage(inApp));
+	}
+
+	/** What `{{title}}` resolves to in note content. */
+	protected getTitle(): string {
+		return this.getVariableValue("title");
 	}
 
 	/** What a required current-note token says when there is no current note. */
@@ -191,11 +313,15 @@ export abstract class Formatter extends ValueFormatter {
 				// The FIELD key, not the bare specifier: the specifier would cross-read
 				// the {{VALUE}} namespace. A FIELD shares its answer only through its
 				// own `|name:`.
-				const rawValue = this.hasConcreteVariable(fieldVariableKey)
+				const stored = this.hasConcreteVariable(fieldVariableKey)
 					? this.variables.get(fieldVariableKey)
 					: this.getVariableValue(fieldVariableKey);
+				// Applied when writing, so an answer from a script, the CLI or the
+				// one-page form is written the same way as a pick.
+				const rawValue = parsed.output ? applyFieldOutput(stored, parsed.output) : stored;
+				const matchEnd = match.index + match[0].length;
 				if (!parsed.multiFormat || parsed.multiFormat === "auto") {
-					this.retainSingleTokenValue(input, match.index, match.index + match[0].length, rawValue);
+					this.retainSingleTokenValue(input, match.index, matchEnd, rawValue);
 				}
 				let replacement: string;
 
@@ -204,20 +330,25 @@ export abstract class Formatter extends ValueFormatter {
 						this.renderCollectedOrArrayValue({
 						input,
 						matchStart: match.index,
-						matchEnd: match.index + match[0].length,
+						matchEnd,
 						rawValue,
 						fallbackKey: parsed.fieldName,
 						heuristicEnabled: false,
 						multiFormat: parsed.multiFormat ?? "auto",
 						}) ?? rawValue.join(",");
 				} else {
-					replacement = escapeValueInsideQuotedYamlScalar(
-						input,
-						match.index,
-						match.index + match[0].length,
-						// A named FIELD reads as {{VALUE:<name>}} writes it, so a date stays formatted.
-						String((parsed.name ? this.getValueTokenText(fieldVariableKey) : rawValue) ?? ""),
+					// A named FIELD reads as {{VALUE:<name>}} writes it, so a date stays formatted.
+					const answer = String((parsed.name ? this.getValueTokenText(fieldVariableKey) : stored) ?? "");
+					// In a vault path a link is written as its note's name, with or without a flag.
+					const text = this.pickTextAfter(
+						output,
+						parsed.output ? String(applyFieldOutput(answer, parsed.output)) : answer,
 					);
+					// `key: [[Note]]` is a nested YAML list, so a link that is a
+					// property's whole value is quoted for the author.
+					replacement = parsed.output === "link" && text && shouldQuoteTextScalar(input, match.index, matchEnd)
+						? quoteYamlDouble(text)
+						: escapeValueInsideQuotedYamlScalar(input, match.index, matchEnd, text);
 				}
 
 				output += this.userText(replacement);
@@ -572,17 +703,22 @@ export abstract class Formatter extends ValueFormatter {
 				throw new Error(`Random string length must be between 1 and 100. Got: ${length}`);
 			}
 
-			const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-			let randomString = '';
-
-			for (let i = 0; i < length; i++) {
-				randomString += chars.charAt(Math.floor(Math.random() * chars.length));
-			}
-
-			output = output.replace(match[0], randomString);
+			output = output.replace(match[0], this.randomString(length));
 		}
 
 		return output;
+	}
+
+	/** The text one `{{RANDOM:n}}` becomes, for a length already checked. */
+	protected randomString(length: number): string {
+		const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+		let randomString = '';
+
+		for (let i = 0; i < length; i++) {
+			randomString += chars.charAt(Math.floor(Math.random() * chars.length));
+		}
+
+		return randomString;
 	}
 
 	/**

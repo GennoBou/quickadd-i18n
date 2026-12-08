@@ -947,5 +947,6 @@
   "“New note from template” in the launcher": "“New note from template” in the launcher",
   "✓ A .js file, or a note containing a ```js code block": "✓ A .js file, or a note containing a ```js code block",
   "✓ In your vault (not in {configDir} folder)": "✓ In your vault (not in {configDir} folder)",
-  "✓ Not in hidden folders (starting with a dot)": "✓ Not in hidden folders (starting with a dot)"
+  "✓ Not in hidden folders (starting with a dot)": "✓ Not in hidden folders (starting with a dot)",
+  "Leaves the existing file unchanged and closed, even when Open is on.": "Leaves the existing file unchanged and closed, even when Open is on."
 }

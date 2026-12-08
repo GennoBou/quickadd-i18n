@@ -116,13 +116,15 @@ export const fileExistsModes = [
 		opensExistingFile: true as const,
 	},
 	{
-		id: "leaveUnchanged" as const,
+		// Replaces 2.33's leaveUnchanged, which opened the note when Open was on.
+		// retireLeaveUnchangedKeepMode maps that id to doNothing or leaveClosed.
+		id: "leaveClosed" as const,
 		category: "keep" as const,
 		get label() {
 			return t("Do nothing");
 		},
 		get description() {
-			return t("Leaves the existing file unchanged. It opens only when Open is on.");
+			return t("Leaves the existing file unchanged and closed, even when Open is on.");
 		},
 		requiresExistingFile: true,
 		resolutionKind: "reuseExisting" as const,
@@ -191,7 +193,7 @@ const legacyFileExistsModeMap: Record<string, FileExistsModeId> = {
 	increment: "increment",
 	duplicateSuffix: "duplicateSuffix",
 	doNothing: "doNothing",
-	leaveUnchanged: "leaveUnchanged",
+	leaveClosed: "leaveClosed",
 };
 
 const createNewPathResolvers: Record<
@@ -225,7 +227,7 @@ function getCategoryForMode(
 // The prompt offers Open existing file in place of Do nothing; leaving the note
 // alone from the prompt is what Escape does.
 export function getPromptModes(): FileExistsModeDefinition[] {
-	return fileExistsModes.filter((mode) => mode.id !== "leaveUnchanged");
+	return fileExistsModes.filter((mode) => mode.id !== "leaveClosed");
 }
 
 export function getDefaultBehaviorForCategory(
