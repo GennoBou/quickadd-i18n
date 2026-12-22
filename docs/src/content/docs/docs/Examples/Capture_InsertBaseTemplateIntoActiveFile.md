@@ -1,8 +1,9 @@
 ---
-title: "Capture: Insert a Related Notes Base into an MOC Note"
+title: Insert a related notes Base
 description: Insert a live Base view of related notes into an active MOC note by capturing from a .base template into the current file
 slug: docs/Examples/Capture_InsertBaseTemplateIntoActiveFile
 package: moc-related-notes
+level: 2
 ---
 
 You end up with one QuickAdd command that inserts a live "related notes" Base

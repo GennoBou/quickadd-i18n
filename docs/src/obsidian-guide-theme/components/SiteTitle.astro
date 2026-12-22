@@ -1,0 +1,62 @@
+---
+import site from 'virtual:obsidian-guide/site';
+import { resolveSiteIcon } from '../lib/brand';
+
+const icon = resolveSiteIcon(site);
+const title = site.shortName ?? site.name;
+---
+
+<a class="og-brand" href="/" translate="no">
+	{
+		icon.kind === 'image' ? (
+			<img class="og-site-icon og-site-icon-img" src={icon.src} alt={icon.alt} width="20" height="20" />
+		) : (
+			<svg
+				class:list={['og-site-icon', `og-site-icon-${icon.mark.tone}`]}
+				viewBox={icon.mark.viewBox}
+				fill="none"
+				aria-hidden="true"
+				set:html={icon.mark.body}
+			/>
+		)
+	}
+	<span class="og-site-title">{title}</span>
+</a>
+
+<style>
+	.og-brand {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		max-width: 100%;
+		min-width: 0;
+		min-height: 2.25rem;
+		color: var(--og-ink);
+		font-size: 0.9375rem;
+		font-weight: 600;
+		letter-spacing: -0.015em;
+		line-height: 1;
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	.og-site-icon {
+		flex-shrink: 0;
+		width: 1.25rem;
+		height: 1.25rem;
+		display: block;
+	}
+	.og-site-icon-accent {
+		color: var(--og-accent);
+	}
+	.og-site-icon-neutral {
+		color: var(--og-ink);
+	}
+	.og-site-icon-img {
+		object-fit: contain;
+	}
+	.og-site-title {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+</style>

@@ -1,0 +1,25 @@
+---
+import { brandMarks } from '../lib/brand';
+
+interface Props {
+	class?: string;
+}
+
+const hub = brandMarks.hub;
+---
+
+<svg
+	class:list={['og-brand-mark', Astro.props.class]}
+	viewBox={hub.viewBox}
+	fill="none"
+	aria-hidden="true"
+	set:html={hub.body}
+/>
+
+<style>
+	.og-brand-mark {
+		flex-shrink: 0;
+		width: 1.125rem;
+		height: 1.125rem;
+	}
+</style>
