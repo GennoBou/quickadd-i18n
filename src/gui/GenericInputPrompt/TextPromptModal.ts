@@ -98,19 +98,17 @@ export abstract class TextPromptModal<
 		);
 
 		if (this.description) {
-			const descriptionEl = this.contentEl.createDiv({
+			this.contentEl.createDiv({
 				text: this.description,
-				cls: "setting-item-description",
+				cls: "setting-item-description qa-prompt-description",
 			});
-			descriptionEl.setCssStyles({ marginBottom: "0.75rem" });
 		}
 
 		if (this.isOptionalPrompt) {
-			const hintEl = this.contentEl.createDiv({
+			this.contentEl.createDiv({
 				text: t("Optional — leave empty, press Skip, or ctrl/cmd+shift+↵."),
-				cls: "setting-item-description",
+				cls: "setting-item-description qa-prompt-description",
 			});
-			hintEl.setCssStyles({ marginBottom: "0.75rem" });
 		}
 
 		const mainContentContainer: HTMLDivElement = this.contentEl.createDiv();
@@ -188,9 +186,7 @@ export abstract class TextPromptModal<
 		const primary = buttonBarContainer.createDiv({
 			cls: "qa-prompt-actions-primary",
 		});
-		this.createButton(primary, t("Ok"), this.submitClickCallback)
-			.setCta()
-			.buttonEl.setCssStyles({ marginRight: "0" });
+		this.createButton(primary, t("Ok"), this.submitClickCallback).setCta();
 		this.createButton(primary, t("Cancel"), this.cancelClickCallback);
 		if (this.isOptionalPrompt) {
 			const skipButton = this.createButton(

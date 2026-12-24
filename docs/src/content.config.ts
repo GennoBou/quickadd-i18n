@@ -1,4 +1,5 @@
-import { defineCollection, z } from "astro:content";
+import { defineCollection } from "astro:content";
+import { z } from "astro/zod";
 import { docsLoader } from "@astrojs/starlight/loaders";
 import { docsSchema } from "@astrojs/starlight/schema";
 
@@ -17,6 +18,8 @@ export const collections = {
 					.string()
 					.regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "package ids are kebab-case")
 					.optional(),
+				/** How much an example does, from 1 (one step) to 4 (a whole routine). Shown on the examples overview. */
+				level: z.number().int().min(1).max(4).optional(),
 			}),
 		}),
 	}),

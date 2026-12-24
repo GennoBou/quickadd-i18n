@@ -1,8 +1,9 @@
 ---
-title: "Capture: Fetch Tasks From Todoist"
+title: Fetch tasks from Todoist
 description: Import Todoist tasks into a note using a macro and user script, selecting from all tasks, a project, or a single section
 slug: docs/Examples/Capture_FetchTasksFromTodoist
 package: todoist-tasks
+level: 3
 ---
 
 You end up with one QuickAdd command that pulls tasks from your Todoist account into a note in your vault. This is useful for capturing tasks on the go with your phone, then adding them to Obsidian when you get back to your computer.
@@ -10,7 +11,7 @@ You end up with one QuickAdd command that pulls tasks from your Todoist account 
 ## Prerequisites
 
 - A Todoist API token. In Todoist, open **Settings → Integrations → Developer** and copy the **API token**. The script talks to the [Todoist API](https://developer.todoist.com/api/v1/) directly, so you don't need the Todoist plugin for Obsidian.
-- The <a href="/scripts/TodoistScript.js" download>Todoist Script</a>, saved in your vault as a `.js` file, for example `scripts/todoistTaskSync.js`. Don't save it inside the `.obsidian` folder - QuickAdd ignores scripts there.
+- The <a href="/scripts/TodoistScript.js" download>Todoist Script</a>, saved in your vault as a `.js` file, for example `scripts/todoistTaskSync.js`. Don't save it inside the `.obsidian` folder, because QuickAdd ignores scripts there.
 - A [macro](/docs/Choices/MacroChoice/) that runs the script, and a [Capture choice](/docs/Choices/CaptureChoice/) that writes its output to a note (set up below).
 
 ## How it works
@@ -35,11 +36,12 @@ Imported the package above? The script, the macro, and the Capture choice are al
 2. In **Settings → QuickAdd**, add a [Macro choice](/docs/Choices/MacroChoice/) named `Todoist`, and add the script to its command list. Add it by its file name (`todoistTaskSync`) to pick an export when the macro runs, or append an export (`todoistTaskSync::GetAllTasksFromProject`) to always run that one. Either way, the script's settings apply.
 3. Click the gear (⚙️) next to the script command, paste your Todoist API token into **Todoist API token**, and click the save icon next to it. QuickAdd keeps it in Obsidian's secret storage, not in `data.json`. Leave **Complete imported tasks in Todoist** ticked, or untick it to leave tasks open in Todoist.
 
-    ![Todoist script settings](../Images/Todoist-ScriptSettings.png)
+    ![Todoist script settings](../Images/Todoist-ScriptSettings-light.png)
+![Todoist script settings](../Images/Todoist-ScriptSettings-dark.png)
 
 4. Add a [Capture choice](/docs/Choices/CaptureChoice/) with these settings:
     -   _Capture to:_ the path to the file where you want to store the tasks.
-    -   _Capture format:_ Enabled - and in the format, write `{{MACRO:Todoist}}` to be asked which export to run, or `{{MACRO:Todoist::GetAllTasksFromProject}}` (or any of the other exports) to run that one directly.
+    -   _Capture format:_ Enabled. In the format, write `{{MACRO:Todoist}}` to be asked which export to run, or `{{MACRO:Todoist::GetAllTasksFromProject}}` (or any of the other exports) to run that one directly.
 
 You can make one Capture choice per export, so each has its own command.
 

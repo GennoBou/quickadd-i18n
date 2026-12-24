@@ -1,11 +1,11 @@
 ---
-title: Scripts with user settings
+title: Scripts with settings
 description: Give a user script configurable fields - text, secret, checkbox, dropdown, and format - so anyone can set it up from the QuickAdd UI without touching the code
 slug: docs/Advanced/scriptsWithSettings
 ---
 
 A script with settings puts configurable fields right in QuickAdd's UI, so
-anyone can set it up - an API key, a folder path, an on/off toggle - without
+anyone can set it up (an API key, a folder path, an on/off toggle) without
 editing the JavaScript. You write the script once and expose the parts that
 should change; everyone else fills in a form.
 
@@ -66,9 +66,10 @@ module.exports = {
 ```
 
 This script's settings menu shows a text field, a secret API-key field, a
-checkbox, a dropdown, and a format field - one per entry in `options`:
+checkbox, a dropdown, and a format field, one per entry in `options`:
 
-![Settings menu for the script](../Images/script_with_settings.png)
+![Settings menu for the script](../Images/script_with_settings-light.png)
+![Settings menu for the script](../Images/script_with_settings-dark.png)
 
 How the pieces fit together:
 
@@ -89,7 +90,7 @@ command named with `::`, such as `my-script::otherExport`, runs that export
 instead of `entry`. The export still receives `settings` as its second
 argument, and the gear still shows the script's settings. QuickAdd looks for
 `settings` on the selected export first, then on each parent up to
-`module.exports`, and uses the nearest one it finds - so an export without its
+`module.exports`, and uses the nearest one it finds, so an export without its
 own `settings` uses the script's.
 Settings are saved per macro command, so two commands for the same script keep
 separate values.
