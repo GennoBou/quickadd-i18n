@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CaptureChoice } from "../../src/types/choices/CaptureChoice";
+import type ICaptureChoice from "../../src/types/choices/ICaptureChoice";
+import { createCaptureChoice } from "../../src/types/choices/createChoice";
 import type IChoice from "../../src/types/choices/IChoice";
 import { createQuickAddE2EHarness, seedVaultFile } from "./e2eVault";
 import { POLL_OPTS, closeOpenPrompts, expectNoPrompt, waitForElement } from "./uiHelpers";
@@ -29,7 +30,7 @@ async function setUp(options: { eachLine: boolean; onePage?: boolean }) {
 	const script = await seedVaultFile(obsidian, sandbox, "counter.js",
 		"module.exports = () => { window.qaEachLineMacro = (window.qaEachLineMacro ?? 0) + 1; return \"macro\"; };\n");
 	const note = await seedVaultFile(obsidian, sandbox, "Launch.md", NOTE);
-	const choice = new CaptureChoice("Each line E2E");
+	const choice = createCaptureChoice("Each line E2E");
 	choice.command = true;
 	choice.captureTo = note;
 	choice.task = true;
@@ -108,6 +109,23 @@ describe("Capture: one entry per line", () => {
 		expect(await runs()).toEqual({ macro: 1, script: 1 });
 	});
 
+	it("opens the prompt with a default that holds the date", async () => {
+		const { obsidian, plugin, sandbox } = getContext();
+		const choice = createCaptureChoice("Each line default");
+		choice.command = true;
+		choice.captureTo = await seedVaultFile(obsidian, sandbox, "Launch.md", NOTE);
+		choice.eachLine = true;
+		choice.onePageInput = "never";
+		choice.format = { enabled: true, format: "- {{VALUE|default:Log {{DATE:YYYY-MM-DD}}}}\n" };
+		await plugin.data<QuickAddData>().patch((data) => { data.choices.push(choice); });
+		await plugin.reload({ waitUntilReady: true });
+		await obsidian.exec("command", { id: `quickadd:choice:${choice.id}` });
+
+		await waitForElement(obsidian, ".modal-container textarea");
+		const today = await obsidian.dev.evalJson<string>("window.moment().format('YYYY-MM-DD')");
+		expect(await obsidian.dev.evalJson<string>("document.querySelector('.modal-container textarea').value")).toBe(`Log ${today}`);
+	});
+
 	it("offers a text area for the value in the one-page form", async () => {
 		const { obsidian, sandbox } = getContext();
 		const { choice } = await setUp({ eachLine: true, onePage: true });
@@ -144,10 +162,10 @@ describe("Capture: one entry per line", () => {
 	it("leaves the note exactly as it was when every line is blank", async () => {
 		const { obsidian, plugin, sandbox } = getContext();
 		const content = "# Launch\n\n## Tasks\n- [ ] Draft the press release";
-		const choices: CaptureChoice[] = [];
+		const choices: ICaptureChoice[] = [];
 		for (const [name, insertAfter] of [["After line", true], ["Bottom", false]] as const) {
 			const note = await seedVaultFile(obsidian, sandbox, `${name}.md`, content);
-			const choice = new CaptureChoice(`Blank lines ${name}`);
+			const choice = createCaptureChoice(`Blank lines ${name}`);
 			choice.captureTo = note;
 			choice.task = true;
 			choice.eachLine = true;
@@ -169,7 +187,7 @@ describe("Capture: one entry per line", () => {
 	it("asks a format-less capture's value in the multi-line prompt, with the one-page form on", async () => {
 		const { obsidian, plugin, sandbox } = getContext();
 		const note = await seedVaultFile(obsidian, sandbox, "Launch.md", NOTE);
-		const choice = new CaptureChoice("Format-less each line");
+		const choice = createCaptureChoice("Format-less each line");
 		choice.command = true;
 		choice.captureTo = note;
 		choice.task = true;

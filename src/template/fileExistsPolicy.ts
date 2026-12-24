@@ -39,7 +39,7 @@ type FileExistsModeCategoryId = Exclude<
 	"prompt"
 >;
 
-export const fileExistsModes = [
+const fileExistsModes = [
 	{
 		id: "appendBottom" as const,
 		category: "update" as const,
@@ -49,7 +49,6 @@ export const fileExistsModes = [
 		get description() {
 			return t("Adds the template content to the end of the existing file.");
 		},
-		requiresExistingFile: true,
 		resolutionKind: "modifyExisting" as const,
 	},
 	{
@@ -61,7 +60,6 @@ export const fileExistsModes = [
 		get description() {
 			return t("Adds the template content to the beginning of the existing file.");
 		},
-		requiresExistingFile: true,
 		resolutionKind: "modifyExisting" as const,
 	},
 	{
@@ -73,7 +71,6 @@ export const fileExistsModes = [
 		get description() {
 			return t("Replaces the existing file content with the template.");
 		},
-		requiresExistingFile: true,
 		resolutionKind: "modifyExisting" as const,
 	},
 	{
@@ -85,7 +82,6 @@ export const fileExistsModes = [
 		get description() {
 			return t("Changes trailing digits only. Example: Draft009.md -> Draft010.md.");
 		},
-		requiresExistingFile: false,
 		resolutionKind: "createNew" as const,
 	},
 	{
@@ -97,7 +93,6 @@ export const fileExistsModes = [
 		get description() {
 			return t("Keeps the original name and adds a duplicate marker. Example: Project Plan.md -> Project Plan (1).md.");
 		},
-		requiresExistingFile: false,
 		resolutionKind: "createNew" as const,
 	},
 	{
@@ -111,7 +106,6 @@ export const fileExistsModes = [
 		get description() {
 			return t("Leaves the existing file unchanged and opens it, even when Open is off.");
 		},
-		requiresExistingFile: true,
 		resolutionKind: "reuseExisting" as const,
 		opensExistingFile: true as const,
 	},
@@ -126,7 +120,6 @@ export const fileExistsModes = [
 		get description() {
 			return t("Leaves the existing file unchanged and closed, even when Open is on.");
 		},
-		requiresExistingFile: true,
 		resolutionKind: "reuseExisting" as const,
 		opensExistingFile: false as const,
 	},

@@ -12,6 +12,7 @@ import { findInlineScriptSpans } from "../utils/inlineScriptSpans";
 import { getTemplateFile } from "../utils/templateFolderUtils";
 import { parseVDateOptionsForPreview } from "../utils/vdateSyntax";
 import { DATE_VARIABLE_REGEX } from "../constants";
+import { everyToken } from "./helpers/tokenScan";
 import { describePreviewFailure } from "./previewDiagnostics";
 
 /**
@@ -110,12 +111,9 @@ export abstract class PreviewFormatter extends Formatter {
 			return `[QuickAdd: template preview unavailable] ${templatePath}`;
 		}
 
-		// Depth and cycle detection (in the shared `replaceTemplateInString`) both
-		// unwind per include, so neither bounds a format string that keeps
-		// producing NEW includes - a global snippet holding a {{TEMPLATE:}} token
-		// re-arms the loop with an empty `visited` set. One budget for the whole
-		// pass terminates that, and bounds the fan-out of a wide include tree on a
-		// field that resolves on every keystroke.
+		// Depth and cycle detection (in the shared `replaceTemplateInString`) end
+		// every include tree, but not soon enough for a wide one on a field that
+		// resolves on every keystroke. One budget for the whole pass bounds it.
 		if (this.templateIncludeBudget <= 0) {
 			const placeholder = `[QuickAdd: too many template includes to preview]`;
 			this.reportProblem(placeholder);
@@ -155,7 +153,7 @@ export abstract class PreviewFormatter extends Formatter {
 	 * is what the run does with it, so its options are not read either.
 	 */
 	protected async replaceDateVariableInString(input: string): Promise<string> {
-		return input.replace(new RegExp(DATE_VARIABLE_REGEX.source, "gi"), (match, variableName, dateFormat, rawOptions) => {
+		return input.replace(everyToken(DATE_VARIABLE_REGEX), (match, variableName, dateFormat, rawOptions) => {
 			const name = variableName?.trim();
 			if (!name) return match;
 
@@ -281,14 +279,16 @@ export abstract class PreviewFormatter extends Formatter {
 		| { format: string; text?: string; answered: false } {
 		const { withTime, snap, caseStyle } = options;
 		const format = dateFormat?.trim() || defaultDateVariableFormat(withTime);
-		rememberDateVariableFormat(this.variables, variableName, format);
-
 		const stored = renderStoredDateVariable(
 			this.variables.get(variableName),
 			format,
 			snap,
 			this.dateParser,
 		);
+		// As in the run, a {{VALUE}} that reuses a typed date then writes it in this format.
+		if (stored?.normalized !== undefined) this.variables.set(variableName, stored.normalized);
+		rememberDateVariableFormat(this.variables, variableName, format);
+
 		if (stored) {
 			return {
 				format,
