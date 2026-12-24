@@ -2,14 +2,12 @@ import { stripCursorMarkers } from "../utils/capturePlacement";
 import { protectUserText, restoreUserText } from "./helpers/userText";
 import { promptForVariable, suggestForValue, suggestForValueMulti, type PromptRuntime } from "./helpers/valuePrompts";
 import { suggestForField, suggestForFile } from "./helpers/vaultPrompts";
-import { unescapePipesInTokens } from "../utils/pipeEscapes";
 import { findNextInlineScript, inlineScriptRescanFrom } from "../utils/inlineScriptSpans";
 import type { App, TFile } from "obsidian";
 import type { IChoiceExecutor } from "../IChoiceExecutor";
 import type { ChoiceChain } from "../engine/choiceChain";
 import type { RunClocks } from "../types/dateOrigin";
-import { DATE_VARIABLE_REGEX, TITLE_REGEX } from "../constants";
-import { findDateVariableFormat } from "./helpers/dateTokens";
+import { TITLE_REGEX } from "../constants";
 import GenericSuggester from "../gui/GenericSuggester/genericSuggester";
 import InputPrompt from "../gui/InputPrompt";
 import { MathModal } from "../gui/MathModal";
@@ -64,7 +62,7 @@ export class CompleteFormatter extends Formatter {
 		super(app);
 		this.dateParser = dateParser || NLDParser;
 		if (choiceExecutor) {
-			this.variables = choiceExecutor?.variables;
+			this.variables = choiceExecutor.variables;
 		}
 	}
 
@@ -95,17 +93,6 @@ export class CompleteFormatter extends Formatter {
 		return this.formatTokens(input);
 	}
 
-	protected override async expandTemplateIncludes(input: string): Promise<string> {
-		const outerIncludingText = this.includingText;
-		// Globals expand after the includes render, but a VDATE inside one still counts.
-		this.includingText = await this.replaceGlobalVarInString(input);
-		try {
-			return await super.expandTemplateIncludes(input);
-		} finally {
-			this.includingText = outerIncludingText;
-		}
-	}
-
 	protected override keepsCursorMarkers(): boolean {
 		return this.promptScope === "captureText" ||
 			(this.promptScope === "noteBody" && this.preserveTemplateCursorMarkers);
@@ -126,30 +113,8 @@ export class CompleteFormatter extends Formatter {
 	 * CaptureChoiceFormatter overrides.
 	 */
 	private get includer(): CompleteFormatter | undefined {
-		return this.templateInclusion?.includer;
-	}
-
-	/** This formatter's text while its `{{TEMPLATE:}}` includes render. */
-	private includingText: string | null = null;
-
-	/**
-	 * Includes render before the including text's `{{VDATE}}`s. So when an
-	 * include's `{{VALUE:<name>}}` reuses one, resolve that VDATE now: it asks
-	 * the date prompt (or takes the prefilled answer) and records its format, as
-	 * a reuse in the including text itself would.
-	 */
-	protected override async resolveIncludingTextDate(variableName: string): Promise<void> {
-		if (!this.includer || findDateVariableFormat(this.variables, variableName) !== undefined) return;
-		for (let includer: CompleteFormatter | undefined = this.includer; includer; includer = includer.includer) {
-			// Every VDATE a named VALUE could match, in order, as the including
-			// text's own VDATE phase would resolve them before its VALUEs.
-			const sameName = [...(includer.includingText ?? "").matchAll(new RegExp(DATE_VARIABLE_REGEX.source, "gi"))]
-				.filter((match) => match[1]?.trim().toLowerCase() === variableName.toLowerCase());
-			if (sameName.length > 0) {
-				await includer.replaceDateVariableInString(sameName.map((match) => match[0]).join(""));
-				return;
-			}
-		}
+		const includer = this.templateInclusion?.includer;
+		return includer instanceof CompleteFormatter ? includer : undefined;
 	}
 
 	protected override defersPropertyExpansion(): boolean {
@@ -162,9 +127,7 @@ export class CompleteFormatter extends Formatter {
 
 	async formatPropertyName(input: string): Promise<string> {
 		return await this.withPromptScope("propertyName", input, async () =>
-			restoreUserText(this.replaceCurrentFileTokensInString(await this.format(input), {
-				links: true, fileName: true, folder: true, activeFolder: "content", title: true,
-			})),
+			restoreUserText(this.replaceContentFileTokens(await this.format(input))),
 		);
 	}
 
@@ -186,10 +149,7 @@ export class CompleteFormatter extends Formatter {
 					this.skipPropertyExpansion = false;
 					this.listPicksAsLines = false;
 				}
-				output = this.replaceCurrentFileTokensInString(output, {
-					links: true, fileName: true, folder: true, activeFolder: "content", title: true,
-				});
-				return this.replacePropertyInString(output);
+				return this.replacePropertyInString(this.replaceContentFileTokens(output));
 			}),
 		);
 		// A value that is not the formatted text is the token's own value, kept as data.
@@ -232,21 +192,18 @@ export class CompleteFormatter extends Formatter {
 	}
 
 	async formatFolderPath(folderName: string): Promise<string> {
-		if (TITLE_REGEX.test(folderName)) {
+		const rejectTitle = (path: string) => {
+			if (!TITLE_REGEX.test(path)) return;
 			throw new Error(
 				"{{title}} cannot be used in folder paths as it would create a circular dependency. The title is derived from the filename itself.",
 			);
-		}
-
+		};
+		rejectTitle(folderName);
 		const formatted = await this.withPromptScope("folder", folderName, () =>
 			this.format(folderName),
 		);
-		// Repeat the circular-title guard after expanding globals and user values.
-		if (TITLE_REGEX.test(formatted)) {
-			throw new Error(
-				"{{title}} cannot be used in folder paths as it would create a circular dependency. The title is derived from the filename itself.",
-			);
-		}
+		// Again after formatting, which can expand a global or an answer into one.
+		rejectTitle(formatted);
 
 		// The target folder is still unknown here and resolves empty; the active folder resolves or aborts in path mode.
 		const resolved = this.replaceCurrentFileTokensInString(formatted, {
@@ -262,31 +219,21 @@ export class CompleteFormatter extends Formatter {
 	 * includes. The resolved path supplies both the content and the extension.
 	 */
 	async formatTemplateFilePath(input: string): Promise<string> {
-		if (TITLE_REGEX.test(input)) {
+		const expanded = await this.expandTemplatePath(input);
+		// Before user substitution, so literal {{title}} text in an answer is allowed.
+		if (TITLE_REGEX.test(input) || TITLE_REGEX.test(expanded)) {
 			throw new Error(
 				"{{title}} cannot be used in a template path — the title is derived from the created file, not the source template.",
 			);
 		}
 
-		let output = unescapePipesInTokens(input);
-		// Expand globals first so an injected snippet's path-safe tokens resolve.
-		output = await this.replaceGlobalVarInString(output);
-
-		// Check global-injected title tokens before user substitution, allowing literal title text in user answers.
-		if (TITLE_REGEX.test(output)) {
-			throw new Error(
-				"{{title}} cannot be used in a template path — the title is derived from the created file, not the source template.",
-			);
-		}
-
-		output = await this.withPromptScope("templatePath", input, () =>
-			this.formatScalarTokens(output),
+		const formatted = await this.withPromptScope("templatePath", input, () =>
+			this.formatScalarTokens(expanded),
 		);
-
 		// Trim so the suffix the engine reads for the extension matches the path
 		// getTemplateFile ultimately resolves (which trims) — otherwise a token
 		// that leaves trailing whitespace could split the two.
-		return restoreUserText(output).trim();
+		return restoreUserText(formatted).trim();
 	}
 
 	/**

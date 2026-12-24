@@ -1,6 +1,6 @@
 import { createPreflightPlugin } from "../../tests/helpers/preflight/choices";
 import type { FieldRequirement } from "./fieldRequirements";
-import { createCaptureChoice, createTemplateChoice } from "../../tests/helpers/preflight/choices";
+import { captureChoiceInto, templateChoiceUsing } from "../../tests/helpers/preflight/choices";
 import { createChoiceExecutor } from "../../tests/helpers/createChoiceExecutor";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TFile, TFolder, type App } from "obsidian";
@@ -8,14 +8,9 @@ import type { IChoiceExecutor } from "src/IChoiceExecutor";
 import type ICaptureChoice from "src/types/choices/ICaptureChoice";
 import type IMacroChoice from "src/types/choices/IMacroChoice";
 import type ITemplateChoice from "src/types/choices/ITemplateChoice";
-import { TemplateChoice } from "src/types/choices/TemplateChoice";
-import { CommandType } from "src/types/macros/CommandType";
-import type { IChoiceCommand } from "src/types/macros/IChoiceCommand";
-import type { ICommand } from "src/types/macros/ICommand";
-import type { IUserScript } from "src/types/macros/IUserScript";
+import { createTemplateChoice } from "src/types/choices/createChoice";
+import { CommandType, type IChoiceCommand, type ICommand, type IConditionalCommand, type INestedChoiceCommand, type IUserScript } from "src/types/macros/commands";
 import type { LoadedUserScript } from "src/utils/userScript";
-import type { IConditionalCommand } from "src/types/macros/Conditional/IConditionalCommand";
-import type { INestedChoiceCommand } from "src/types/macros/QuickCommands/INestedChoiceCommand";
 import type IChoice from "src/types/choices/IChoice";
 import {
 	QA_INTERNAL_CAPTURE_TARGET_FILE_PATH,
@@ -158,6 +153,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 	const app = {
 		vault: {
 			cachedRead: cachedReadMock,
+			getAbstractFileByPath: () => null,
 		},
 		metadataCache: {
 			getFileCache: vi.fn(() => null),
@@ -176,7 +172,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 
 	it("asks for a One entry per line value in a text area (#1996)", async () => {
 		const choice = (eachLine: boolean, format: string) => ({
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			eachLine,
 			format: { enabled: true, format },
 		}) as ICaptureChoice;
@@ -197,7 +193,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		);
 		const choiceExecutor = createChoiceExecutor();
 		const captureChoice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: {
 				enabled: true,
 				format: "{{TEMPLATE:Templates/Capture Format.md}}",
@@ -218,7 +214,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 			"Included value: {{VALUE:includedValue}}",
 		);
 		const captureChoice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: {
 				enabled: true,
 				format: "{{TEMPLATE:Templates\\Capture Format.md}}",
@@ -230,48 +226,29 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		expectCollectedFields(requirements, { id: "includedValue" });
 	});
 
-	it("does not recurse into TEMPLATE includes introduced by global variables", async () => {
-		templateBodies.set(
-			"Templates/From Global.md",
-			"{{VALUE:fromGlobalTemplate}}",
-		);
-		const choiceExecutor = createChoiceExecutor();
-		const captureChoice = {
-			...createCaptureChoice("Inbox.md"),
-			format: {
-				enabled: true,
-				format: "{{GLOBAL_VAR:TemplateRef}}",
+	it("follows a TEMPLATE include in a global snippet where the run expands snippets first", async () => {
+		templateBodies.set("Templates/From Global.md", "{{VALUE:fromGlobalTemplate}}");
+		templateBodies.set("Templates/Body.md", "{{GLOBAL_VAR:TemplateRef}}");
+		const withGlobal = {
+			settings: {
+				...plugin.settings,
+				globalVariables: { TemplateRef: "{{TEMPLATE:Templates/From Global.md}}" },
 			},
-		} as ICaptureChoice;
+		} as any;
+		const idsOf = async (choice: IChoice) =>
+			(await collectChoiceRequirements(app, withGlobal, createChoiceExecutor(), choice)).map(({ id }) => id);
+		const format = { enabled: true, format: "{{GLOBAL_VAR:TemplateRef}}" };
 
-		const requirements = await collectChoiceRequirements(
-			app,
-			{
-				settings: {
-					...plugin.settings,
-					globalVariables: {
-						TemplateRef: "{{TEMPLATE:Templates/From Global.md}}",
-					},
-				},
-			} as any,
-			choiceExecutor,
-			captureChoice,
-		);
-
-		expect(requirements).not.toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ id: "fromGlobalTemplate" }),
-			]),
-		);
-		expect(cachedReadMock).not.toHaveBeenCalledWith(
-			expect.objectContaining({ path: "Templates/From Global.md" }),
-		);
+		// A Capture expands the snippets of its text before its includes.
+		expect(await idsOf({ ...captureChoiceInto("Inbox.md"), format } as ICaptureChoice)).toEqual(["fromGlobalTemplate"]);
+		// A Template's content has its includes expanded first, so the snippet's stays as written.
+		expect(await idsOf(templateChoiceUsing("Templates/Body.md"))).toEqual([]);
 	});
 
 	it("still collects ordinary requirements introduced by global variables", async () => {
 		const choiceExecutor = createChoiceExecutor();
 		const captureChoice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: {
 				enabled: true,
 				format: "{{GLOBAL_VAR:ValueRef}}",
@@ -302,7 +279,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		);
 		const choiceExecutor = createChoiceExecutor();
 
-		const requirements = await collect(createCaptureChoice("{{TEMPLATE:Templates/Capture Target.md}}"), choiceExecutor);
+		const requirements = await collect(captureChoiceInto("{{TEMPLATE:Templates/Capture Target.md}}"), choiceExecutor);
 
 		expectCollectedFields(requirements, { id: "captureTargetName" });
 	});
@@ -314,9 +291,9 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		);
 		const choiceExecutor = createChoiceExecutor();
 		const captureChoice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			insertAfter: {
-				...createCaptureChoice("Inbox.md").insertAfter,
+				...captureChoiceInto("Inbox.md").insertAfter,
 				enabled: true,
 				after: "{{TEMPLATE:Templates/Heading.md}}",
 			},
@@ -334,7 +311,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		);
 		const choiceExecutor = createChoiceExecutor();
 		const captureChoice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			insertBefore: {
 				enabled: true,
 				before: "{{TEMPLATE:Templates/Before.md}}",
@@ -348,9 +325,20 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		expectCollectedFields(requirements, { id: "insertBeforeHeading" });
 	});
 
+	it("does not read the stored line when the run asks which heading to capture under", async () => {
+		const under = (promptHeading: boolean) => ({
+			...captureChoiceInto("Inbox.md"),
+			insertAfter: { ...captureChoiceInto("Inbox.md").insertAfter, enabled: true, after: "## {{VALUE:stored}}", promptHeading },
+		}) as ICaptureChoice;
+		const idsOf = async (choice: ICaptureChoice) => (await collect(choice, createChoiceExecutor())).map(({ id }) => id);
+
+		expect(await idsOf(under(false))).toEqual(["stored"]);
+		expect(await idsOf(under(true))).toEqual([]);
+	});
+
 	it("lists a Template's folder before its file name and content, as the run asks (#1997)", async () => {
 		templateBodies.set("Templates/Source.md", "{{VALUE:body}}");
-		const templateChoice = createTemplateChoice("Templates/Source.md");
+		const templateChoice = templateChoiceUsing("Templates/Source.md");
 		templateChoice.fileNameFormat = { enabled: true, format: "{{VALUE:fname}}" };
 		templateChoice.folder = { ...templateChoice.folder, enabled: true, folders: ["Clients/{{VALUE:client}}"] };
 
@@ -363,7 +351,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		"does not require a token in configured folders the %s mode never reads",
 		async (mode) => {
 			templateBodies.set("Templates/Source.md", "Body");
-			const templateChoice = createTemplateChoice("Templates/Source.md");
+			const templateChoice = templateChoiceUsing("Templates/Source.md");
 			templateChoice.folder = applyFolderMode(
 				{ ...templateChoice.folder, folders: ["Archive/{{VALUE:IgnoredFolder}}"] },
 				mode,
@@ -383,7 +371,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		);
 		const choiceExecutor = createChoiceExecutor();
 		const templateChoice = {
-			...createTemplateChoice("Templates/Source.md"),
+			...templateChoiceUsing("Templates/Source.md"),
 			fileNameFormat: {
 				enabled: true,
 				format: "{{TEMPLATE:Templates/File Name.md}}",
@@ -406,7 +394,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		);
 		const choiceExecutor = createChoiceExecutor();
 		const captureChoice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: {
 				enabled: true,
 				format: "{{TEMPLATE:Templates/Capture Outer.md}}",
@@ -432,7 +420,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		templateBodies.set("Templates/T10.md", "{{VALUE:tooDeep}}");
 		const choiceExecutor = createChoiceExecutor();
 		const captureChoice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: {
 				enabled: true,
 				format: "{{TEMPLATE:Templates/T0.md}}",
@@ -466,7 +454,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		templateBodies.set("Templates/Nested.md", "{{VALUE:sharedNestedValue}}");
 		const choiceExecutor = createChoiceExecutor();
 		const captureChoice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: {
 				enabled: true,
 				format: "{{TEMPLATE:Templates/Root Deep.md}}",
@@ -488,7 +476,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		);
 		const choiceExecutor = createChoiceExecutor();
 		const captureChoice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			createFileIfItDoesntExist: {
 				enabled: true,
 				createWithTemplate: true,
@@ -509,7 +497,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		templateBodies.set("Templates/Inner.md", "Inner {{VALUE:templateValue}}");
 		const choiceExecutor = createChoiceExecutor();
 
-		const requirements = await collect(createTemplateChoice("Templates/Outer.md"), choiceExecutor);
+		const requirements = await collect(templateChoiceUsing("Templates/Outer.md"), choiceExecutor);
 
 		expectCollectedFields(requirements, { id: "templateValue" });
 	});
@@ -539,7 +527,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		templateBodies.set("Templates/Root.md", refsTo(0));
 		const choiceExecutor = createChoiceExecutor();
 
-		const requirements = await collect(createTemplateChoice("Templates/Root.md"), choiceExecutor);
+		const requirements = await collect(templateChoiceUsing("Templates/Root.md"), choiceExecutor);
 
 		// Completeness: the deepest layer's requirement is still collected.
 		expectCollectedFields(requirements, { id: "leafValue" });
@@ -566,7 +554,7 @@ describe("collectChoiceRequirements - template include scanning", () => {
 		);
 		const choiceExecutor = createChoiceExecutor();
 
-		const requirements = await collect(createTemplateChoice("Templates/Root.md"), choiceExecutor);
+		const requirements = await collect(templateChoiceUsing("Templates/Root.md"), choiceExecutor);
 
 		expectCollectedFields(requirements, { id: "deepEleven" });
 	});
@@ -695,6 +683,40 @@ describe("collectChoiceRequirements - macro script metadata", () => {
 		});
 	});
 
+	it("lists a script's other inputs when one of them cannot be read", async () => {
+		const faulty = { id: "faulty", type: "dropdown", options: ["x"], displayOptions: () => { throw new Error("no labels"); } };
+		getUserScriptMock.mockResolvedValue({ quickadd: { inputs: [{ id: "before", type: "text" }, faulty, { id: "after", type: "text" }] } });
+
+		const requirements = await collect(createMacroChoice(scriptCommand), choiceExecutor);
+
+		expect(requirements.map(({ id }) => id)).toEqual(["before", "after"]);
+		expect(logWarningMock.mock.calls).toEqual([[expect.stringMatching(/'script\.js'.*no labels/)]]);
+	});
+
+	// Answered in the form, it would also answer the {{VALUE}}, which takes a name in any letter case.
+	it("leaves a script's input to the run with a {{VALUE}} of the same name that waits, in another letter case", async () => {
+		getUserScriptMock.mockResolvedValue({ quickadd: { inputs: [{ id: "Due", type: "text" }, { id: "other", type: "text" }] } });
+		const capture = { ...captureChoiceInto("Inbox.md"), format: { enabled: true, format: "{{VALUE:due|default:{{CLIPBOARD}}}}" } } as ICaptureChoice;
+		const macroChoice = createMacroChoice(scriptCommand);
+		macroChoice.macro.commands = [{ id: "step", name: "Log", type: CommandType.NestedChoice, choice: capture }, scriptCommand];
+
+		const requirements = await collectChoiceRequirements(app, createPreflightPlugin(), choiceExecutor, macroChoice);
+
+		expect(requirements.map(({ id, runtimeOnly }) => [id, Boolean(runtimeOnly)])).toEqual([["due", true], ["Due", true], ["other", false]]);
+	});
+
+	it("keeps a script's input in the form when another script's input of that name, in another letter case, waits", async () => {
+		getUserScriptMock
+			.mockResolvedValueOnce({ quickadd: { inputs: [{ id: "Work", type: "suggester", options: [{ name: "object" }] }] } })
+			.mockResolvedValueOnce({ quickadd: { inputs: [{ id: "work", type: "text" }] } });
+		const macroChoice = createMacroChoice(scriptCommand);
+		macroChoice.macro.commands = [scriptCommand, { ...scriptCommand, id: "script-2", path: "other.js" }];
+
+		const requirements = await collect(macroChoice, choiceExecutor);
+
+		expect(requirements.map(({ id, runtimeOnly }) => [id, Boolean(runtimeOnly)])).toEqual([["Work", true], ["work", false]]);
+	});
+
 	it("preserves script-declared number and slider inputs", async () => {
 		getUserScriptMock.mockResolvedValue({
 			quickadd: {
@@ -768,6 +790,15 @@ describe("collectChoiceRequirements - macro script metadata", () => {
 			id: "priority",
 			displayOptions: ["High", "lo"],
 		});
+	});
+
+	it("asks for a script's input whose name was answered up front in another letter case, as its requestInputs does", async () => {
+		getUserScriptMock.mockResolvedValue({ quickadd: { inputs: [{ id: "Due", type: "text" }, { id: "who", type: "text" }] } });
+
+		const requirements = await collect(createMacroChoice(scriptCommand), choiceExecutor);
+		const given = new Map<string, unknown>([["due", "2026-09-07"], ["who", "Ada"]]);
+
+		expect(getUnresolvedRequirements(requirements, given).map((requirement) => requirement.id)).toEqual(["Due"]);
 	});
 
 	it("leaves a script input with non-string options to its runtime prompt without running displayOptions", async () => {
@@ -913,7 +944,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 			if (path !== "Projects.md" || !collision) return null;
 			return Object.assign(collision === "file" ? new TFile() : new TFolder(), { path });
 		});
-		const requirements = await collect(createCaptureChoice(target), choiceExecutor);
+		const requirements = await collect(captureChoiceInto(target), choiceExecutor);
 		if (needsPicker) {
 			expect(getMarkdownFilesInFolderMock).toHaveBeenCalledWith(app, "Projects/");
 		} else {
@@ -925,7 +956,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 
 	it("lists the capture target first, as the run asks for it first (#1947)", async () => {
 		isFolderMock.mockReturnValue(true);
-		const choice = createCaptureChoice("Inbox/");
+		const choice = captureChoiceInto("Inbox/");
 		choice.format = { enabled: true, format: "- {{VALUE:what}} 📅 {{VDATE:due,YYYY-MM-DD}}" };
 		const requirements = await collect(choice, choiceExecutor);
 
@@ -936,7 +967,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 
 	it("keeps the capture target out of reach of a format token that reuses its id", async () => {
 		isFolderMock.mockReturnValue(true);
-		const choice = createCaptureChoice("Inbox/");
+		const choice = captureChoiceInto("Inbox/");
 		choice.format = { enabled: true, format: `{{VALUE:a,b|name:${captureTargetKeyFor("capture-choice")}}}` };
 		const requirements = await collect(choice, choiceExecutor);
 
@@ -949,7 +980,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 	});
 
 	it("forces the capture target dropdown for a property:field=value target (issue #466)", async () => {
-		const requirements = await collect(createCaptureChoice("property:type=draft"), choiceExecutor);
+		const requirements = await collect(captureChoiceInto("property:type=draft"), choiceExecutor);
 
 		expect(getMarkdownFilesWithPropertyMock).toHaveBeenCalledWith(
 			app,
@@ -968,7 +999,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 	});
 
 	it("treats a value-less property target as presence mode (undefined value)", async () => {
-		await collect(createCaptureChoice("property:type"), choiceExecutor);
+		await collect(captureChoiceInto("property:type"), choiceExecutor);
 
 		expect(getMarkdownFilesWithPropertyMock).toHaveBeenCalledWith(
 			app,
@@ -979,7 +1010,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 	});
 
 	it("passes pipe filters through to the property query", async () => {
-		await collect(createCaptureChoice("property:type=draft|folder:Notes"), choiceExecutor);
+		await collect(captureChoiceInto("property:type=draft|folder:Notes"), choiceExecutor);
 
 		expect(getMarkdownFilesWithPropertyMock).toHaveBeenCalledWith(
 			app,
@@ -995,7 +1026,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 			{ path: "Projects/202610061432.md" } as never,
 		]);
 
-		const requirements = await collect(createCaptureChoice("folder:Goals|folder:Projects|tag:active"), choiceExecutor);
+		const requirements = await collect(captureChoiceInto("folder:Goals|folder:Projects|tag:active"), choiceExecutor);
 
 		expect(getMarkdownFilesMatchingFilterMock).toHaveBeenCalledWith(
 			app,
@@ -1023,26 +1054,26 @@ describe("collectChoiceRequirements - capture targets", () => {
 
 	it("lets the capture target field take a new note name only when creation is on", async () => {
 		getMarkdownFilesMatchingFilterMock.mockReturnValue([{ path: "Goals/Alpha.md" } as never]);
-		const target = async (choice: ReturnType<typeof createCaptureChoice>) =>
+		const target = async (choice: ReturnType<typeof captureChoiceInto>) =>
 			(await collect(choice, choiceExecutor)).find(
 				(requirement) => requirement.id === captureTargetKeyFor("capture-choice"),
 			);
 
-		expect(await target(createCaptureChoice("folder:Goals|tag:active"))).not.toHaveProperty("suggesterConfig");
+		expect(await target(captureChoiceInto("folder:Goals|tag:active"))).not.toHaveProperty("suggesterConfig");
 		// Outside a folder, the new note must not share a name with any note.
-		expect(await target(enableCaptureTargetCreation(createCaptureChoice("folder:Goals|tag:active"))))
+		expect(await target(enableCaptureTargetCreation(captureChoiceInto("folder:Goals|tag:active"))))
 			.toMatchObject({ suggesterConfig: { allowCustomInput: true }, newNoteName: "vault" });
 
 		isFolderMock.mockReturnValue(true);
 		getMarkdownFilesInFolderMock.mockReturnValue([{ path: "Goals/Alpha.md" } as never]);
-		const folderTarget = await target(enableCaptureTargetCreation(createCaptureChoice("Goals/")));
+		const folderTarget = await target(enableCaptureTargetCreation(captureChoiceInto("Goals/")));
 		expect(folderTarget).toMatchObject({ suggesterConfig: { allowCustomInput: true }, newNoteName: "scope" });
 	});
 
 	it("leaves empty create-enabled capture target scopes to the runtime picker", async () => {
 		const requirements = await collect(
 			enableCaptureTargetCreation(
-				createCaptureChoice("folder:Goals|tag:active"),
+				captureChoiceInto("folder:Goals|tag:active"),
 			),
 			choiceExecutor,
 		);
@@ -1063,7 +1094,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 	it("allows a CLI-provided target path to satisfy an empty create-enabled scope", async () => {
 		const requirements = await collect(
 			enableCaptureTargetCreation(
-				createCaptureChoice("folder:Goals|tag:active"),
+				captureChoiceInto("folder:Goals|tag:active"),
 			),
 			choiceExecutor,
 		);
@@ -1083,7 +1114,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 	});
 
 	it("keeps an empty disabled dropdown when target creation is off", async () => {
-		const requirements = await collect(createCaptureChoice("folder:Goals|tag:active"), choiceExecutor);
+		const requirements = await collect(captureChoiceInto("folder:Goals|tag:active"), choiceExecutor);
 
 		const target = requirements.find(
 			(requirement) =>
@@ -1099,7 +1130,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 	});
 
 	it("does not reinterpret multi-select capture target filters as tag targets", async () => {
-		const requirements = await collect(createCaptureChoice("#work|multi"), choiceExecutor);
+		const requirements = await collect(captureChoiceInto("#work|multi"), choiceExecutor);
 
 		expect(getMarkdownFilesMatchingFilterMock).not.toHaveBeenCalled();
 		expect(getMarkdownFilesWithTagMock).not.toHaveBeenCalled();
@@ -1113,7 +1144,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 	});
 
 	it("does not force the dropdown for a tokenized property value", async () => {
-		const requirements = await collect(createCaptureChoice("property:type={{VALUE}}"), choiceExecutor);
+		const requirements = await collect(captureChoiceInto("property:type={{VALUE}}"), choiceExecutor);
 
 		expect(getMarkdownFilesWithPropertyMock).not.toHaveBeenCalled();
 		expect(
@@ -1125,7 +1156,7 @@ describe("collectChoiceRequirements - capture targets", () => {
 	});
 
 	it("does not force the dropdown for a property target missing a field name", async () => {
-		const requirements = await collect(createCaptureChoice("property:"), choiceExecutor);
+		const requirements = await collect(captureChoiceInto("property:"), choiceExecutor);
 
 		expect(getMarkdownFilesWithPropertyMock).not.toHaveBeenCalled();
 		expect(
@@ -1141,7 +1172,7 @@ describe("collectChoiceRequirements - template path format syntax (issue #620)",
 	const collect = (choice: IChoice, executor: IChoiceExecutor, options?: Parameters<typeof collectChoiceRequirements>[4]) =>
 		collectChoiceRequirements(app, plugin, executor, choice, options);
 
-	const app = {} as App;
+	const app = { vault: { getAbstractFileByPath: () => null } } as unknown as App;
 	const plugin = { settings: { inputPrompt: "single-line" } } as any;
 
 	beforeEach(() => {
@@ -1153,7 +1184,7 @@ describe("collectChoiceRequirements - template path format syntax (issue #620)",
 	it("collects a token in the template PATH itself and skips reading the (non-existent) body", async () => {
 		const choiceExecutor = createChoiceExecutor();
 
-		const requirements = await collect(createTemplateChoice("Templates/{{VALUE:collectionName}} Template.md"), choiceExecutor);
+		const requirements = await collect(templateChoiceUsing("Templates/{{VALUE:collectionName}} Template.md"), choiceExecutor);
 
 		expectCollectedFields(requirements, { id: "collectionName" });
 		// A dynamic path can't be resolved at preflight, so the body walk is
@@ -1162,7 +1193,7 @@ describe("collectChoiceRequirements - template path format syntax (issue #620)",
 	});
 
 	it("lists a token in the template path first, as the run resolves the path first (#1997)", async () => {
-		const templateChoice = createTemplateChoice("Templates/{{VALUE:kind}}.md");
+		const templateChoice = templateChoiceUsing("Templates/{{VALUE:kind}}.md");
 		templateChoice.fileNameFormat = { enabled: true, format: "{{VALUE:fname}}" };
 		templateChoice.folder = { ...templateChoice.folder, enabled: true, folders: ["Clients/{{VALUE:client}}"] };
 
@@ -1174,7 +1205,7 @@ describe("collectChoiceRequirements - template path format syntax (issue #620)",
 	it("still walks the body for a literal (token-free) path", async () => {
 		const choiceExecutor = createChoiceExecutor();
 
-		await collect(createTemplateChoice("Templates/Note.md"), choiceExecutor);
+		await collect(templateChoiceUsing("Templates/Note.md"), choiceExecutor);
 
 		expect(getTemplateFileMock).toHaveBeenCalled();
 	});
@@ -1183,7 +1214,7 @@ describe("collectChoiceRequirements - template path format syntax (issue #620)",
 		const choiceExecutor = createChoiceExecutor();
 
 		const captureChoice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			createFileIfItDoesntExist: {
 				enabled: true,
 				createWithTemplate: true,
@@ -1243,7 +1274,7 @@ describe("collectChoiceRequirements - image-paste path-context provenance (issue
 
 	it("marks variables used in the capture target as path context", async () => {
 		const choice = {
-			...createCaptureChoice("Journal/{{VALUE:topic}}.md"),
+			...captureChoiceInto("Journal/{{VALUE:topic}}.md"),
 			format: { enabled: true, format: "{{VALUE:body}}" },
 		} as ICaptureChoice;
 
@@ -1257,7 +1288,7 @@ describe("collectChoiceRequirements - image-paste path-context provenance (issue
 		// insertAfter is scanned AFTER the content format; the sticky mark must
 		// still taint a variable first seen in content.
 		const choice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: { enabled: true, format: "{{VALUE:section}}" },
 			insertAfter: {
 				enabled: true,
@@ -1276,7 +1307,7 @@ describe("collectChoiceRequirements - image-paste path-context provenance (issue
 
 	it("taints the anonymous VALUE when it also appears in a later path string", async () => {
 		const choice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: { enabled: true, format: "note: {{VALUE}}" },
 			insertBefore: {
 				enabled: true,
@@ -1328,7 +1359,7 @@ describe("collectChoiceRequirements - image-paste path-context provenance (issue
 	it("propagates path context into templates included from a path string", async () => {
 		templateBodies.set("Templates/NamePart.md", "{{VALUE:part}}");
 		const choice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: { enabled: true, format: "ok" },
 			insertAfter: {
 				enabled: true,
@@ -1348,7 +1379,7 @@ describe("collectChoiceRequirements - image-paste path-context provenance (issue
 	it("keeps template-include variables in CONTENT strings unmarked", async () => {
 		templateBodies.set("Templates/Snippet.md", "{{VALUE:snippetValue}}");
 		const choice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: {
 				enabled: true,
 				format: "{{TEMPLATE:Templates/Snippet.md}}",
@@ -1390,7 +1421,7 @@ describe("collectChoiceRequirements - path-context memo (issue #1484 review fix)
 		// ref-only memo would skip the second walk and leave `part` pastable.
 		templateBodies.set("Templates/Shared.md", "{{VALUE:part}}");
 		const choice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: {
 				enabled: true,
 				format: "{{TEMPLATE:Templates/Shared.md}}",
@@ -1416,7 +1447,7 @@ describe("collectChoiceRequirements - path-context memo (issue #1484 review fix)
 
 	it("taints {{MVALUE}} used in a capture target", async () => {
 		const choice = {
-			...createCaptureChoice("Math/{{MVALUE}}.md"),
+			...captureChoiceInto("Math/{{MVALUE}}.md"),
 			format: { enabled: true, format: "{{MVALUE}}" },
 		} as ICaptureChoice;
 
@@ -1431,7 +1462,7 @@ describe("collectChoiceRequirements - path-context memo (issue #1484 review fix)
 
 	it("keeps {{MVALUE}} used only in content pastable", async () => {
 		const choice = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			format: { enabled: true, format: "{{MVALUE}}" },
 		} as ICaptureChoice;
 
@@ -1456,7 +1487,7 @@ describe("collectChoiceRequirements - pick a day", () => {
 	const plugin = createPreflightPlugin();
 
 	it("collects a date field when a Today choice is run with Pick a day", async () => {
-		const choice = createCaptureChoice("Inbox.md");
+		const choice = captureChoiceInto("Inbox.md");
 		const requirements = await collect(
 			choice,
 			{
@@ -1472,7 +1503,7 @@ describe("collectChoiceRequirements - pick a day", () => {
 	});
 
 	it("does not collect a date field for an Ask choice handed a day", async () => {
-		const choice = Object.assign(createCaptureChoice("Inbox.md"), { dateOrigin: { kind: "ask" } });
+		const choice = Object.assign(captureChoiceInto("Inbox.md"), { dateOrigin: { kind: "ask" } });
 		const requirements = await collect(
 			choice,
 			{
@@ -1488,7 +1519,7 @@ describe("collectChoiceRequirements - pick a day", () => {
 	});
 
 	it("does not collect a date field for a Today choice without Pick a day", async () => {
-		const choice = createCaptureChoice("Inbox.md");
+		const choice = captureChoiceInto("Inbox.md");
 		const requirements = await collect(choice, createChoiceExecutor());
 		expect(
 			requirements.some((requirement) => requirement.id === QA_INTERNAL_DATE_ORIGIN),
@@ -1547,8 +1578,8 @@ describe("collectChoiceRequirements - macro form roster", () => {
 	});
 
 	it("emits two scoped capture-target ids for two NestedChoice folder captures", async () => {
-		const first = { ...createCaptureChoice("Projects"), id: "cap-a", name: "Projects dump" };
-		const second = { ...createCaptureChoice("Inbox"), id: "cap-b", name: "Inbox dump" };
+		const first = { ...captureChoiceInto("Projects"), id: "cap-a", name: "Projects dump" };
+		const second = { ...captureChoiceInto("Inbox"), id: "cap-b", name: "Inbox dump" };
 
 		const requirements = await collectChoiceRequirements(
 			app,
@@ -1580,8 +1611,8 @@ describe("collectChoiceRequirements - macro form roster", () => {
 	});
 
 	it("stamps scoped keys so direct execution cannot reuse the unscoped alias", async () => {
-		const first = { ...createCaptureChoice("Projects"), id: "cap-a", name: "Projects dump" };
-		const second = { ...createCaptureChoice("Inbox"), id: "cap-b", name: "Inbox dump" };
+		const first = { ...captureChoiceInto("Projects"), id: "cap-a", name: "Projects dump" };
+		const second = { ...captureChoiceInto("Inbox"), id: "cap-b", name: "Inbox dump" };
 		choiceExecutor.variables.set(
 			QA_INTERNAL_CAPTURE_TARGET_FILE_PATH,
 			"Projects/Shared.md",
@@ -1607,13 +1638,13 @@ describe("collectChoiceRequirements - macro form roster", () => {
 	it("merges a shared {{VALUE:project}} into one field", async () => {
 		isFolderMock.mockReturnValue(false);
 		const first = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			id: "cap-a",
 			name: "First",
 			format: { enabled: true, format: "A {{VALUE:project}}" },
 		};
 		const second = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			id: "cap-b",
 			name: "Second",
 			format: { enabled: true, format: "B {{VALUE:project}}" },
@@ -1636,13 +1667,13 @@ describe("collectChoiceRequirements - macro form roster", () => {
 	it("ANDs optionality when the same VALUE is optional in one member and required in another", async () => {
 		isFolderMock.mockReturnValue(false);
 		const optionalFirst = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			id: "cap-a",
 			name: "First",
 			format: { enabled: true, format: "{{VALUE:project|optional}}" },
 		};
 		const requiredSecond = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			id: "cap-b",
 			name: "Second",
 			format: { enabled: true, format: "{{VALUE:project}}" },
@@ -1685,8 +1716,8 @@ describe("collectChoiceRequirements - macro form roster", () => {
 					.toEqual([template.name]);
 			}
 		});
-		function discoveryTemplate(): TemplateChoice {
-			const template = new TemplateChoice("Discover note");
+		function discoveryTemplate(): ITemplateChoice {
+			const template = createTemplateChoice("Discover note");
 			template.templatePath = "Templates/Note.md";
 			template.discoverExistingNotesBeforeCreate = true;
 			template.onePageInput = "never";
@@ -1696,7 +1727,7 @@ describe("collectChoiceRequirements - macro form roster", () => {
 
 		function captureChoice(): ICaptureChoice {
 			return {
-				...createCaptureChoice("Inbox.md"),
+				...captureChoiceInto("Inbox.md"),
 				format: { enabled: true, format: "{{VALUE}} {{VALUE:details}}" },
 			};
 		}
@@ -1812,7 +1843,7 @@ describe("collectChoiceRequirements - macro form roster", () => {
 	it("ORs runtimeOnly when a discovery Template shares VALUE with a Capture", async () => {
 		isFolderMock.mockReturnValue(false);
 		const capture = {
-			...createCaptureChoice("Inbox.md"),
+			...captureChoiceInto("Inbox.md"),
 			id: "cap-a",
 			name: "Capture",
 			format: { enabled: true, format: "{{VALUE}}" },
@@ -1869,8 +1900,8 @@ describe("collectChoiceRequirements - macro form roster", () => {
 
 	it("gives a Macro's shared value the text area a later One entry per line Capture needs (#1996)", async () => {
 		const format = { enabled: true, format: "- {{VALUE}}" };
-		const first = { ...createCaptureChoice("Inbox.md"), id: "first-cap", name: "First", format } as ICaptureChoice;
-		const lines = { ...createCaptureChoice("Tasks.md"), id: "lines-cap", name: "Lines", format, eachLine: true } as ICaptureChoice;
+		const first = { ...captureChoiceInto("Inbox.md"), id: "first-cap", name: "First", format } as ICaptureChoice;
+		const lines = { ...captureChoiceInto("Tasks.md"), id: "lines-cap", name: "Lines", format, eachLine: true } as ICaptureChoice;
 
 		const requirements = await collectChoiceRequirements(
 			app,
@@ -1884,7 +1915,7 @@ describe("collectChoiceRequirements - macro form roster", () => {
 
 	it("does not flatten captures inside a nested Macro", async () => {
 		const buried = {
-			...createCaptureChoice("Projects"),
+			...captureChoiceInto("Projects"),
 			id: "buried-cap",
 			name: "Buried",
 		};
@@ -1914,7 +1945,7 @@ describe("collectChoiceRequirements - macro form roster", () => {
 
 	it("does not collect Conditional then-branch captures", async () => {
 		const thenCapture = {
-			...createCaptureChoice("Projects"),
+			...captureChoiceInto("Projects"),
 			id: "then-cap",
 			name: "Then capture",
 		};
@@ -1937,13 +1968,13 @@ describe("collectChoiceRequirements - macro form roster", () => {
 
 	it("excludes a nested Capture with onePageInput never", async () => {
 		const optedOut = {
-			...createCaptureChoice("Projects"),
+			...captureChoiceInto("Projects"),
 			id: "never-cap",
 			onePageInput: "never" as const,
 			name: "Private capture",
 		};
 		const kept = {
-			...createCaptureChoice("Inbox"),
+			...captureChoiceInto("Inbox"),
 			id: "kept-cap",
 			name: "Public capture",
 		};
@@ -1971,12 +2002,12 @@ describe("collectChoiceRequirements - macro form roster", () => {
 			},
 		});
 		const first = {
-			...createCaptureChoice("Projects"),
+			...captureChoiceInto("Projects"),
 			id: "cap-1",
 			name: "First capture",
 		};
 		const second = {
-			...createCaptureChoice("Inbox"),
+			...captureChoiceInto("Inbox"),
 			id: "cap-2",
 			name: "Second capture",
 		};
@@ -2067,6 +2098,7 @@ describe("collectChoiceRequirements - macro form roster", () => {
 				name: "Inner multi",
 				type: "Multi",
 				command: false,
+				collapsed: false,
 			}),
 		},
 		{
@@ -2077,12 +2109,12 @@ describe("collectChoiceRequirements - macro form roster", () => {
 		"keeps the first capture's target and drops a later capture after a $name",
 		async ({ cut }) => {
 			const first = {
-				...createCaptureChoice("Projects"),
+				...captureChoiceInto("Projects"),
 				id: "first-cap",
 				name: "First capture",
 			};
 			const later = {
-				...createCaptureChoice("Inbox"),
+				...captureChoiceInto("Inbox"),
 				id: "later-cap",
 				name: "Later capture",
 			};
@@ -2102,7 +2134,7 @@ describe("collectChoiceRequirements - macro form roster", () => {
 
 	it("collects a Choice command Capture when findChoiceById resolves it", async () => {
 		const capture = {
-			...createCaptureChoice("Projects"),
+			...captureChoiceInto("Projects"),
 			id: "cap-ref",
 			name: "Referenced capture",
 		};
@@ -2133,7 +2165,7 @@ describe("collectChoiceRequirements - macro form roster", () => {
 
 describe("property capture requirements", () => {
 	it.each(["number", "checkbox"])("uses a known property's %s widget in the one-page form", async (type) => {
-		const choice = createCaptureChoice("Inbox.md");
+		const choice = captureChoiceInto("Inbox.md");
 		choice.propertyCapture = { property: { kind: "named", format: "rating" }, action: "set", createIfMissing: true, sort: "none" };
 		choice.format = { enabled: true, format: "{{VALUE:ratingInput}}" };
 		const requirements = await collectChoiceRequirements({
@@ -2145,7 +2177,7 @@ describe("property capture requirements", () => {
 	});
 
 	it("defers only the value whose native property type depends on the runtime selection", async () => {
-		const choice = createCaptureChoice("Inbox.md");
+		const choice = captureChoiceInto("Inbox.md");
 		choice.propertyCapture = { property: { kind: "named", format: "{{VALUE:propertyName}}" }, action: "set", createIfMissing: true, sort: "none" };
 		choice.format = { enabled: true, format: "{{VALUE:propertyInput}}" };
 		const requirements = await collectChoiceRequirements({ vault: { getAbstractFileByPath: () => null } } as unknown as App,
@@ -2155,7 +2187,7 @@ describe("property capture requirements", () => {
 	});
 
 	it("collects property-name and value formats while ignoring dormant body-position fields", async () => {
-		const choice = createCaptureChoice("Inbox.md");
+		const choice = captureChoiceInto("Inbox.md");
 		choice.propertyCapture = { property: { kind: "named", format: "{{VALUE:property}}" }, action: "set", createIfMissing: true, sort: "none" };
 		choice.format = { enabled: true, format: "{{VALUE:amount|type:number}}" };
 		choice.insertAfter.enabled = true;
@@ -2178,7 +2210,7 @@ describe("property capture requirements", () => {
 			collectChoiceRequirements(stubApp, createPreflightPlugin(false), createChoiceExecutor(), choice);
 
 		// Active file + bottom beats insertAfter.
-		const activeBottom = createCaptureChoice("Inbox.md");
+		const activeBottom = captureChoiceInto("Inbox.md");
 		activeBottom.captureToActiveFile = true;
 		activeBottom.activeFileWritePosition = "bottom";
 		activeBottom.format = { enabled: true, format: "{{VALUE:body}}" };
@@ -2187,7 +2219,7 @@ describe("property capture requirements", () => {
 		expect((await collect(activeBottom)).map((r) => r.id)).toEqual(["body"]);
 
 		// Legacy prepend beats insertBefore.
-		const prependBefore = createCaptureChoice("Inbox.md");
+		const prependBefore = captureChoiceInto("Inbox.md");
 		prependBefore.prepend = true;
 		prependBefore.format = { enabled: true, format: "{{VALUE:body}}" };
 		prependBefore.insertBefore = {
@@ -2199,7 +2231,7 @@ describe("property capture requirements", () => {
 		expect((await collect(prependBefore)).map((r) => r.id)).toEqual(["body"]);
 
 		// insertAfter beats insertBefore.
-		const bothLines = createCaptureChoice("Inbox.md");
+		const bothLines = captureChoiceInto("Inbox.md");
 		bothLines.format = { enabled: true, format: "{{VALUE:body}}" };
 		bothLines.insertAfter.enabled = true;
 		bothLines.insertAfter.after = "## {{VALUE:afterSection}}";

@@ -1,18 +1,16 @@
-import { createCaptureChoice, createPreflightPlugin, createTemplateChoice } from "../../tests/helpers/preflight/choices";
+import { captureChoiceInto, createPreflightPlugin, templateChoiceUsing } from "../../tests/helpers/preflight/choices";
 import { createChoiceExecutor } from "../../tests/helpers/createChoiceExecutor";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { App } from "obsidian";
+import moment from "moment";
 import type { IChoiceExecutor } from "src/IChoiceExecutor";
 import type ICaptureChoice from "src/types/choices/ICaptureChoice";
 import type IChoice from "src/types/choices/IChoice";
 import type IMacroChoice from "src/types/choices/IMacroChoice";
 import type ITemplateChoice from "src/types/choices/ITemplateChoice";
-import { CommandType } from "src/types/macros/CommandType";
-import type { ICommand } from "src/types/macros/ICommand";
-import type { IUserScript } from "src/types/macros/IUserScript";
-import type { INestedChoiceCommand } from "src/types/macros/QuickCommands/INestedChoiceCommand";
+import { CommandType, type ICommand, type INestedChoiceCommand, type IUserScript } from "src/types/macros/commands";
 import { QA_INTERNAL_CAPTURE_TARGET_FILE_PATH, QA_INTERNAL_DATE_ORIGIN } from "src/constants";
 import { collectChoiceRequirements, getUnresolvedRequirements } from "./collectChoiceRequirements";
 import { buildDiscoveryFormPlan, resolveDiscoveryFieldRequirement } from "./discoveryFormPlan";
@@ -81,7 +79,7 @@ function macro(...commands: ICommand[]): IMacroChoice {
 
 function note(overrides: Partial<ITemplateChoice> = {}): ITemplateChoice {
 	return {
-		...createTemplateChoice("Templates/Note.md"),
+		...templateChoiceUsing("Templates/Note.md"),
 		id: "tpl", name: "Note", discoverExistingNotesBeforeCreate: true,
 		...overrides,
 	};
@@ -89,7 +87,7 @@ function note(overrides: Partial<ITemplateChoice> = {}): ITemplateChoice {
 
 function capture(id: string, captureTo: string, format: string, overrides: Partial<ICaptureChoice> = {}): ICaptureChoice {
 	return {
-		...createCaptureChoice(captureTo),
+		...captureChoiceInto(captureTo),
 		id, name: `Capture ${id}`, format: { enabled: true, format },
 		...overrides,
 	};
@@ -133,6 +131,7 @@ async function describeFlatForm(choice: IChoice, variables: Record<string, unkno
 }
 
 beforeEach(() => {
+	vi.stubGlobal("moment", moment);
 	selection = "";
 	templateBody = "{{VALUE}} {{VALUE:shared}} {{VALUE:body|optional}}";
 	isFolderMock.mockImplementation((_app, path) => FOLDERS.has(path));
@@ -178,12 +177,12 @@ describe("what the two one-page forms ask for", () => {
 			  "steps": [
 			    "macro (macro): __qa.dateOrigin -> __qa.dateOrigin",
 			    "note (tpl) picks __qa.note.note: area -> area when __qa.note.note; shared -> shared when __qa.note.note or existing; body -> body when __qa.note.note or existing",
-			    "first (cap-a): __qa.dateOrigin -> __qa.dateOrigin; __qa.captureTargetFilePath.cap-a -> __qa.captureTargetFilePath.cap-a; __qa.value.first -> value; shared -> shared",
+			    "first (cap-a): __qa.captureTargetFilePath.cap-a -> __qa.captureTargetFilePath.cap-a; __qa.value.first -> value; shared -> shared",
 			    "second (cap-b): __qa.value.second -> value; body -> body",
 			    "script (script): fromScript -> fromScript; shared -> shared",
 			  ],
 			  "usages": [
-			    "__qa.dateOrigin: always, always",
+			    "__qa.dateOrigin: always",
 			    "area: __qa.note.note",
 			    "shared: __qa.note.note+existing, always, always",
 			    "body: __qa.note.note+existing, always",
@@ -366,12 +365,16 @@ describe("one place decides what a run needs", () => {
 	});
 	const callers = (call: string) => sources(SRC)
 		.filter((path) => readFileSync(path, "utf8").includes(call))
-		.map((path) => relative(SRC, path).split(sep).join("/"));
+		.map((path) => relative(SRC, path).split(sep).join("/"))
+		.sort();
 
 	// A second scanner or a second walk over a macro's steps is a second answer
 	// to "what does this run need?", and the two forms would drift apart again.
 	it("scans format strings for inputs in collectRunRequirements' module only", () => {
-		expect(callers("new RequirementCollector(")).toEqual(["preflight/collectChoiceRequirements.ts"]);
+		expect(callers("new RequirementCollector(")).toEqual([
+			"preflight/RequirementCollector.ts",
+			"preflight/collectChoiceRequirements.ts",
+		]);
 	});
 
 	it("walks a macro's steps for inputs in collectRunRequirements' module only", () => {
