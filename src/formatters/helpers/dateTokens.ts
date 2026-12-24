@@ -1,31 +1,22 @@
-import { DATE_REGEX, DATE_REGEX_FORMATTED, TIME_REGEX, TIME_REGEX_FORMATTED, DATE_VARIABLE_REGEX, NUMBER_REGEX } from "../../constants";
+import { DATE_REGEX, DATE_REGEX_FORMATTED, TIME_REGEX, TIME_REGEX_FORMATTED, NUMBER_REGEX } from "../../constants";
 import { getDate } from "../../utils/dates";
 import type { RunClocks } from "../../types/dateOrigin";
 import type { IDateParser } from "../../parsers/IDateParser";
-import type { PromptContext } from "../valueFormatter";
+import type { DateToken } from "../inputTokens";
+import type { PromptContext } from "../tokenPipeline";
 import { settingsStore } from "../../settingsStore";
 import { normalizeDateInput } from "../../utils/dateAliases";
 import { applyDateSnap, type DateSnap, parseDateTokenOptions } from "../../utils/dateModifiers";
-import { parseVDateOptions } from "../../utils/vdateSyntax";
 import { formatUnknownValue } from "../../utils/conditionalHelpers";
-import { decodeDateToken, defaultDateVariableFormat, encodeDateToken, isDateToken } from "../../utils/dateTokenCodec";
+import { decodeDateToken, encodeDateToken, isDateToken } from "../../utils/dateTokenCodec";
 import { uniqueKeyIgnoringCase } from "../../utils/uniqueKeyIgnoringCase";
+import { everyToken } from "./tokenScan";
 
 type ApplyCase = (value: string, style: string | undefined, token: string) => string;
 interface DateTokenContext {
 	clocks: () => RunClocks | undefined;
 	applyCase: ApplyCase;
 }
-interface DateVariableContext {
-	variables: Map<string, unknown>;
-	dateParser: IDateParser | undefined;
-	prompt: (name: string, context: PromptContext) => Promise<string>;
-	applyCase: ApplyCase;
-}
-function replaceLiteral(input: string, pattern: RegExp, value: string): string {
-	return input.replace(pattern, () => value);
-}
-
 type DateVariableFormats = Map<string, { answer: unknown; dateFormat: string }>;
 
 // The {{VDATE}} format a {{VALUE:<name>}} reuse prints the stored @date:ISO in:
@@ -105,36 +96,23 @@ export function renderStoredDateVariable(
 	// @date:ISO form so formatting works. Only when it parses: an unparseable
 	// string keeps the verbatim branch below, for back-compat.
 	if (typeof value === "string" && value && !isDateToken(value)) {
-	if (dateParser) {
-		const aliasMap = settingsStore.getState().dateAliases;
-		const parseAttempt = dateParser.parseDate(
-			normalizeDateInput(value, aliasMap),
+		const parsed = dateParser?.parseDate(
+			normalizeDateInput(value, settingsStore.getState().dateAliases),
 		);
-		if (parseAttempt) {
-			normalized = encodeDateToken(parseAttempt.moment.toISOString());
-			value = normalized;
-		}
+		if (parsed) value = normalized = encodeDateToken(parsed.moment.toISOString());
+	} else if (value instanceof Date && !Number.isNaN(value.getTime())) {
+		// Some callers pass actual Date objects through the JS API.
+		value = normalized = encodeDateToken(value.toISOString());
 	}
-	} else if (value instanceof Date) {
-	// Some callers pass actual Date objects through the JS API.
-	if (!Number.isNaN(value.getTime())) {
-		normalized = encodeDateToken(value.toISOString());
-		value = normalized;
-	}
-}
 
 	const isoString = decodeDateToken(value);
 	if (isoString !== null) {
-		if (dateParser && window.moment) {
-			const moment = window.moment(isoString);
-			if (moment?.isValid()) {
-				// Snap is per occurrence: the stored @date:ISO stays raw, so
-				// {{VDATE:d,F1|startof:week}} and {{VDATE:d,F2}} share one picked date
-				// but only one snaps. A fresh moment per call prevents leaks.
-				return { text: applyDateSnap(moment, snap).format(dateFormat), ...(normalized !== undefined ? { normalized } : {}) };
-			}
-		}
-		return { text: "", ...(normalized !== undefined ? { normalized } : {}) };
+		const moment = dateParser && window.moment ? window.moment(isoString) : undefined;
+		// Snap is per occurrence: the stored @date:ISO stays raw, so
+		// {{VDATE:d,F1|startof:week}} and {{VDATE:d,F2}} share one picked date
+		// but only one snaps. A fresh moment per call prevents leaks.
+		const text = moment?.isValid() ? applyDateSnap(moment, snap).format(dateFormat) : "";
+		return normalized === undefined ? { text } : { text, normalized };
 	}
 	if (typeof value === "string" && value) {
 		// Backward compatibility: use the stored value as-is.
@@ -149,148 +127,79 @@ export function renderStoredDateVariable(
 }
 
 export function replaceDateInString(input: string, context: DateTokenContext): string {
-	let output = input;
-	for (const pattern of [DATE_REGEX, DATE_REGEX_FORMATTED]) {
-	const formatted = pattern === DATE_REGEX_FORMATTED;
-	while (pattern.test(output)) {
-		const match = pattern.exec(output);
-		if (!match) throw invalidDateToken("date", output, pattern);
-		const offsetText = match[formatted ? 2 : 1]?.replace("+", "").trim();
-		const offset = offsetText && NUMBER_REGEX.test(offsetText) ? parseInt(offsetText) : undefined;
-		const options = parseDateTokenOptions(match[formatted ? 3 : 2] ?? "", match[0]);
+	const render = (token: string, format: string | undefined, offsetText: string | undefined, optionTail: string) => {
+		const digits = offsetText?.replace("+", "").trim();
+		const options = parseDateTokenOptions(optionTail, token);
 		const clocks = context.clocks();
 		const rendered = getDate({
-			...(formatted ? { format: match[1] } : {}),
-			offset,
+			...(format === undefined ? {} : { format }),
+			offset: digits && NUMBER_REGEX.test(digits) ? parseInt(digits) : undefined,
 			snap: options.snap,
 			timeZone: options.timeZone,
 			origin: clocks?.date,
 			now: clocks?.now,
 		});
-		output = replaceLiteral(output, pattern, context.applyCase(rendered, options.caseStyle, match[0]));
-	}
-}
-	return output;
+		return context.applyCase(rendered, options.caseStyle, token);
+	};
+	return input
+		.replace(everyToken(DATE_REGEX), (token, offset: string | undefined, options: string) =>
+			render(token, undefined, offset, options))
+		.replace(everyToken(DATE_REGEX_FORMATTED), (token, format: string, offset: string | undefined, options: string) =>
+			render(token, format, offset, options));
 }
 
 export function replaceTimeInString(input: string, context: DateTokenContext): string {
-	let output = input;
-	for (const pattern of [TIME_REGEX, TIME_REGEX_FORMATTED]) {
-	const formatted = pattern === TIME_REGEX_FORMATTED;
-	while (pattern.test(output)) {
-		const match = pattern.exec(output);
-		if (!match) throw invalidDateToken("time", output, pattern);
-		const options = parseDateTokenOptions(match[formatted ? 2 : 1] ?? "", match[0]);
-		const rendered = getDate({
-			format: formatted ? match[1] : "HH:mm",
-			timeZone: options.timeZone,
-			now: context.clocks()?.now,
-		});
-		output = replaceLiteral(output, pattern, context.applyCase(rendered, options.caseStyle, match[0]));
-	}
-}
-	return output;
+	const render = (token: string, format: string, optionTail: string) => {
+		const options = parseDateTokenOptions(optionTail, token);
+		const rendered = getDate({ format, timeZone: options.timeZone, now: context.clocks()?.now });
+		return context.applyCase(rendered, options.caseStyle, token);
+	};
+	return input
+		.replace(everyToken(TIME_REGEX), (token, options: string) => render(token, "HH:mm", options))
+		.replace(everyToken(TIME_REGEX_FORMATTED), (token, format: string, options: string) =>
+			render(token, format, options));
 }
 
-function invalidDateToken(kind: string, input: string, pattern: RegExp): Error {
-	const position = input.search(pattern);
-	return new Error(`Unable to parse ${kind} format. Invalid syntax in: "${input.substring(Math.max(0, position - 10), Math.min(input.length, position + 30))}..."`);
-}
+/** Asks for a day no earlier answer gives, and returns the value to store: `@date:ISO`, or "" when it was left empty. */
+export async function askForDate(
+	{ key, dateFormat, defaultValue, optional, withTime, label }: DateToken,
+	dateParser: IDateParser | undefined,
+	prompt: (name: string, context: PromptContext) => Promise<string>,
+): Promise<string> {
+	const answer = await prompt(key, { type: "VDATE", dateFormat, defaultValue, optional, withTime, label });
+	// Optional date left blank or skipped: answered-empty.
+	if (optional && !answer?.trim()) return "";
+	if (isDateToken(answer)) return answer;
+	if (!dateParser) throw new Error("Date parser is not available");
 
-export async function replaceDateVariableInString(input: string, context: DateVariableContext): Promise<string> {
-	// A global regex with an accumulator, so a malformed or empty-name {{VDATE:}}
-	// is left literal while later tokens still prompt, and a replacement is never
-	// re-scanned.
-	const regex = new RegExp(DATE_VARIABLE_REGEX.source, "gi");
-	let output = "";
-	let lastIndex = 0;
-	let match: RegExpExecArray | null;
-
-	while ((match = regex.exec(input)) !== null) {
-		output += input.slice(lastIndex, match.index);
-		lastIndex = match.index + match[0].length;
-
-		const variableName = match[1]?.trim();
-		// Empty/incomplete token (e.g. {{VDATE:}} or {{VDATE:,YYYY}}): leave it
-		// literal and keep scanning so a later valid token still resolves.
-		if (!variableName) {
-			output += match[0];
-			continue;
-		}
-
-		const { defaultValue, optional, withTime, snap, caseStyle, label } =
-			parseVDateOptions(match[3]);
-		// A |time/|datetime token with no explicit format gets a datetime
-		// default so the rendered value carries the picked time.
-		const dateFormat =
-			match[2]?.trim() || defaultDateVariableFormat(withTime);
-
-		const existingValue = context.variables.get(variableName);
-
-		// Only `undefined` counts as unset; null and "" are intentional values,
-		// as for VALUE, so a script-set "" renders empty instead of re-prompting.
-		if (existingValue === undefined) {
-			const dateInput = await context.prompt(
-				variableName,
-				{ type: "VDATE", dateFormat, defaultValue, optional, withTime, label }
-			);
-			if (optional && !dateInput?.trim()) {
-				// Optional date left blank or skipped: answered-empty.
-				context.variables.set(variableName, "");
-			} else if (isDateToken(dateInput)) {
-				context.variables.set(variableName, dateInput);
-			} else {
-				if (!context.dateParser)
-					throw new Error("Date parser is not available");
-
-				const aliasMap = settingsStore.getState().dateAliases;
-				const normalizedInput = normalizeDateInput(
-					dateInput,
-					aliasMap,
-				);
-				const parseAttempt = context.dateParser.parseDate(normalizedInput);
-
-				if (parseAttempt) {
-					context.variables.set(
-						variableName,
-						encodeDateToken(parseAttempt.moment.toISOString()),
-					);
-				} else {
-					throw new Error(
-						`unable to parse date variable ${dateInput}${
-							optional
-								? ""
-								: ". Tip: add |optional inside the {{VDATE}} token to allow leaving this date empty"
-						}`,
-					);
-				}
-			}
-		}
-
-		// Shared with both preview formatters, so the one-page form's preview shows
-		// the date the user just picked rather than today.
-		const rendered = renderStoredDateVariable(
-			context.variables.get(variableName),
-			dateFormat,
-			snap,
-			context.dateParser,
-		);
-		if (rendered?.normalized !== undefined) {
-			context.variables.set(variableName, rendered.normalized);
-		}
-		rememberDateVariableFormat(
-			context.variables,
-			variableName,
-			dateFormat,
-			existingValue === undefined || rendered?.normalized !== undefined,
-		);
-
-		output += context.applyCase(
-			rendered?.text ?? "",
-			caseStyle,
-			match[0],
+	const parsed = dateParser.parseDate(
+		normalizeDateInput(answer, settingsStore.getState().dateAliases),
+	);
+	if (!parsed) {
+		throw new Error(
+			`unable to parse date variable ${answer}${
+				optional
+					? ""
+					: ". Tip: add |optional inside the {{VDATE}} token to allow leaving this date empty"
+			}`,
 		);
 	}
+	return encodeDateToken(parsed.moment.toISOString());
+}
 
-	return output + input.slice(lastIndex);
+/**
+ * The stored answer in this placeholder's own format. A plain-string answer is
+ * stored back as the date it names, and the format is remembered for a
+ * `{{VALUE:<name>}}` that reuses the answer.
+ */
+export function renderDateAnswer(
+	{ key, dateFormat, snap }: DateToken,
+	variables: Map<string, unknown>,
+	dateParser: IDateParser | undefined,
+	isFreshAnswer: boolean,
+): string {
+	const rendered = renderStoredDateVariable(variables.get(key), dateFormat, snap, dateParser);
+	if (rendered?.normalized !== undefined) variables.set(key, rendered.normalized);
+	rememberDateVariableFormat(variables, key, dateFormat, isFreshAnswer || rendered?.normalized !== undefined);
+	return rendered?.text ?? "";
 }
