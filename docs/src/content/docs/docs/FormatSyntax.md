@@ -62,6 +62,7 @@ text. A Templater tag in the format itself can still use an answer, as in
 | [`{{DATE:MMMM Do}}`](#date-format) | Today, formatted your way: `July 8th` |
 | [`{{DATE+7}}`](#date) | Seven days from today |
 | [`{{DATE:YYYY-MM\|startof:week}}`](#date-snap) | The week's starting month, for weekly notes |
+| [`{{DATE:HH:mm\|tz:UTC}}`](#date-timezone) | The time in UTC or another time zone |
 | [`{{TIME}}`](#time) | The current time, like `14:05` |
 | [`{{DAILY}}`](#daily) | The daily note, like `Journal/2026-07-08` |
 | [`{{WEEKLY}}`](#periodic-notes) | This week's note, like `Weekly/2026-W28` |
@@ -155,7 +156,7 @@ rendered text. It uses the same styles as [`VALUE`](#value-case): `kebab`,
 `snake`, `camel`, `pascal`, `title`, `lower`, `upper`, and `slug`.
 
 ```markdown
-## {{DATE:dddd, MMMM Do, yyyy.|case:lower}}
+## {{DATE:dddd, MMMM Do, YYYY.|case:lower}}
 {{TIME:A|case:lower}}
 {{VDATE:due,dddd, MMMM Do, YYYY|case:lower}}
 ```
@@ -164,9 +165,6 @@ On August 11, 2026 in the English locale, the first line becomes
 `## tuesday, august 11th, 2026.`. Moment formats the date in your current
 locale first, then QuickAdd applies the case transform. The transform is per
 placeholder and does not change the locale or a reused `VDATE` value.
-
-When combining a date snap and casing, put casing last:
-`{{DATE:MMMM YYYY|startof:month|case:lower}}`.
 
 ### Snap to the start or end of a week, month, or year {#date-snap}
 
@@ -205,13 +203,43 @@ week-snapped in the file name and day-accurate in the body:
 same prompt. Combine freely with `|default`, `|optional`, and `|time` in any
 order.
 
-Good to know:
-
 - Snaps are QuickAdd-only. Obsidian's **Open today's daily note** and **Insert template** garble them; see [above](#obsidian-date-placeholders).
 - The `+N` day offset is applied **before** the snap, so `{{DATE:YYYY-MM-DD+7|startof:week}}` means "the start of next week".
 - `endof:` snaps to the last moment of the period (`23:59:59.999`), so `{{DATE:YYYY-MM-DD HH:mm|endof:day}}` renders `... 23:59`.
-- `|startof:`, `|endof:`, and `|case:` are special pipe options in a date format. Any other literal `|` is kept as-is: `{{DATE:YYYY|MM}}` gives `2023|06`. Put a literal `|case:lower` inside square brackets.
+- `|startof:`, `|endof:`, [`|tz:`](#date-timezone), and `|case:` are options. They go after the format in any order, each once: `{{DATE:MMMM YYYY|case:lower|startof:month}}` works. Any other `|` is kept as-is: `{{DATE:YYYY|MM}}` gives `2023|06`. To print an option's name, put it inside square brackets: `{{DATE:YYYY [|case:lower]}}`.
 - An unknown unit (like `|startof:fortnight`) shows an error listing the valid units.
+
+### Show a date in another time zone: `|tz:` {#date-timezone}
+
+Add `|tz:<zone>` to a `DATE` or `TIME` placeholder to show it in that time
+zone instead of yours. It works with or without a format.
+
+| You write (at 22:30 UTC on 2026-07-08) | You get |
+| --- | --- |
+| `{{DATE\|tz:UTC}}` | `2026-07-08` |
+| `{{DATE\|tz:Asia/Tokyo}}` | `2026-07-09` |
+| `{{TIME:HH:mm z\|tz:America/New_York}}` | `18:30 EDT` |
+| `{{DATE:YYYY-MM-DD HH:mm Z\|tz:+05:30}}` | `2026-07-09 04:00 +05:30` |
+
+`<zone>` is one of:
+
+- `UTC`. `GMT` and `Z` mean the same.
+- An offset from UTC, like `+05:30`, `-05:00`, `+0200`, or `-05`.
+- An IANA time zone name, like `America/New_York`, `Europe/Copenhagen`, or `Asia/Tokyo`, in any case. A named zone follows its daylight saving time.
+
+Anything else stops the run with an error, so a typo never quietly writes your
+own time. That includes abbreviations like `EST` and `CET`: `EST` never
+switches to daylight saving time, so it would be an hour off all summer. It
+also includes `Etc/GMT+5`, whose sign is inverted (it means `-05:00`). Type
+`|tz:` in a format field to pick a zone from a list.
+
+Good to know:
+
+- The zone changes the clock, not the moment. QuickAdd works out the day and time as usual, including the choice's **Which day**, then shows that moment in the zone. **Which day** keeps your own clock time on the chosen day, so when a daylight saving switch falls between that day and today, `{{DATE:HH:mm|tz:UTC}}` can be an hour off from `{{TIME|tz:UTC}}`.
+- `+N` days and snaps count in the zone: `{{DATE:YYYY-MM-DD|startof:week|tz:Asia/Tokyo}}` is the start of the week in Tokyo. A day offset keeps the clock time across a daylight saving switch. A time the switch skips moves forward by the length of the skip: `02:30` on the night New York springs forward becomes `03:30`.
+- In the format, `Z` prints the offset (`-04:00`), `z` the zone's short name (`EDT`), and `zz` its long name (`Eastern Daylight Time`), in Obsidian's language where it has them. With UTC both names are `UTC`, and with an offset they are like `UTC+05:30`.
+- `|tz:` doesn't work on `VDATE`. A picked date is stored as midnight on your clock, so another zone could move it to the day before or after.
+- Like snaps, `|tz:` works only when QuickAdd fills in the note (see [above](#obsidian-date-placeholders)).
 
 ### The current time: `{{TIME}}` {#time}
 
@@ -236,6 +264,9 @@ Unlike `{{DATE}}`, `{{TIME}}` takes no `+N` offset. For a time other than "now",
 use `{{DATE:HH:mm}}` with an offset, or ask for one with
 [`{{VDATE:<name>, <format>|time}}`](#vdate).
 
+Add [`|tz:`](#date-timezone) for the time in another time zone:
+`{{TIME|tz:UTC}}` or `{{TIME:HH:mm z|tz:America/New_York}}`.
+
 ### The daily note: `{{DAILY}}` {#daily}
 
 _Requires QuickAdd 2.30.0 or later._
@@ -252,8 +283,6 @@ even after you change those settings.
 
 When the [Periodic Notes](https://github.com/liamcain/obsidian-periodic-notes)
 plugin manages daily notes, `{{DAILY}}` uses its settings instead.
-
-Good to know:
 
 - The day follows the choice's [Which day](/docs/Choices/TemplateChoice/#date-origin), so picking yesterday captures to yesterday's daily note.
 - If the daily note doesn't exist and **Create file if it doesn't exist** is on, a Capture creates it from the daily notes template, filled the way that plugin fills it, not with QuickAdd's format syntax. With Daily notes, `{{date}}` and `{{time}}` are when the note is created and `{{title}}` is its name. With Periodic Notes, `{{date}}` is the note's day, and `{{yesterday}}` and `{{tomorrow}}` work too. Turn on **Create file with a template** to use a QuickAdd template instead.
@@ -274,8 +303,6 @@ manages, with that plugin's folder, format, and template for each period.
 | `{{WEEKLY}}` | `Weekly/2023.05.Wk22` |
 | `{{MONTHLY}}` | `Monthly/2023-06` |
 | `[[{{QUARTERLY}}]]` or `{{QUARTERLY\|link}}` | A link to `2023-Q2` |
-
-Good to know:
 
 - A note is named from the start of its period, the way Periodic Notes names it. The week of 1 June 2023 starts on 28 May, so it files under May.
 - A missing note is created from the period's template with Periodic Notes' placeholders. In weekly notes, `{{sunday:<format>}}` through `{{saturday:<format>}}` give that day of the week. In all periods, `{{date:<format>}}` is the start of the period.
@@ -376,7 +403,7 @@ for one name, the first one's label is used.
 #### Ask for a time too: `|time` {#vdate-time}
 
 Add `|time` (aliases: `|datetime`, `|type:datetime`) to put a time picker on
-the date prompt - made for `Date & time` properties. The calendar gains an
+the date prompt, for `Date & time` properties. The calendar gains an
 `HH:mm` control, and picking a day keeps the time you set. If you omit the
 date format, it defaults to `YYYY-MM-DD HH:mm`.
 
@@ -428,8 +455,6 @@ an embed link would break the path. Saved attachments are ordinary vault
 files. Cancelling the prompt does not delete them.
 :::
 
-Good to know:
-
 - **In macros**, `{{VALUE}}` / `{{NAME}}` ask again for each template step. Use a [named value](#named-value) like `{{VALUE:sharedName}}` when one answer should be reused across the whole macro.
 - **In `js quickadd` blocks**, don't put `{{VALUE}}` inside JavaScript string literals. Use the QuickAdd API (`this.quickAddApi.inputPrompt(...)`) and `this.variables` instead. See [Inline scripts](/docs/InlineScripts/#execution-order-and-value).
 - **From the API**, pass the value programmatically under the reserved variable name `value`.
@@ -437,7 +462,7 @@ Good to know:
 ### Name the answer so you can reuse it: `{{VALUE:<name>}}` {#named-value}
 
 Give the value a name and QuickAdd asks once, then inserts the same answer at
-every other place the name appears - even across the steps of a macro.
+every other place the name appears, even across the steps of a macro.
 
 ```markdown title="You write (template)"
 ---
@@ -467,7 +492,7 @@ status: {{VALUE:Backlog,In progress,Done}}
 status: In progress
 ```
 
-Need a comma **inside** an option? Wrap the option in double quotes - the
+Need a comma **inside** an option? Wrap the option in double quotes. The
 quotes are stripped from the inserted value:
 
 ```markdown
@@ -501,7 +526,7 @@ you type yourself is inserted as-is.
 you type anything else, like "Purple". Useful when you have common options but
 want an escape hatch.
 
-Note: `|custom` can't be combined with a [shorthand default](#value-default);
+`|custom` can't be combined with a [shorthand default](#value-default);
 use `|default:` instead.
 
 #### Pick several: `|multi` {#value-multi}
@@ -549,8 +574,6 @@ with `|multi:linklist`, `|text:`, `|custom`, and the other multi-select options.
 For example, `|multi:linklist|format:yaml` writes a native YAML list of
 wikilinks.
 
-Good to know:
-
 - The picks become a real YAML list **inside front matter**. In a note body they become comma-separated text.
 - In a **Capture**, a whole multi-select token with the default `|format:auto` stays a list with [**Write position → Property**](/docs/Choices/CaptureChoice/#property). Into a list property, a multi-select token on its own line adds one item per pick, even next to other lines. `|format:markdown` and `|format:yaml` add no dashes or brackets there, and `|format:inline` or `|format:spaced` joins the picks into one item. Capturing into a brand-new note's frontmatter also produces a list when **Create file if it doesn't exist** is enabled without a template. Captures into an existing note's body write comma-separated text.
 
@@ -569,8 +592,6 @@ tags: #{{VALUE:category}}
 ```
 
 You pick the category once; the file name and the tag both use it.
-
-Good to know:
 
 - Reuse is always `{{VALUE:category}}`. A bare `{{category}}` is **not** QuickAdd syntax and is left untouched (it would collide with Templater and Dataview).
 - `|name` combines with the other options: `{{VALUE:🔽,🔼,⏫|name:priority|text:Low,Normal,High|label:Pick a priority}}`.
@@ -630,12 +651,10 @@ asked.
 
 #### Pre-fill a default: `|<default>` {#value-default}
 
-`{{VALUE:name|Anonymous}}` pre-fills the input with `Anonymous` - press Enter
+`{{VALUE:name|Anonymous}}` pre-fills the input with `Anonymous`. Press Enter
 to accept, or edit it.
 
-Good to know:
-
-- Pickers without `|custom` ignore defaults - you have to pick one of the options.
+- Pickers without `|custom` ignore defaults: you have to pick one of the options.
 - If the placeholder also uses keyed options (`|label:`, `|default:`, `|type:`, `|case:`), the shorthand form is ignored; write [`|default:Anonymous`](#value-default-option) instead. The bare `|optional` flag is the exception: `{{VALUE:name|Anonymous|optional}}` keeps the shorthand default.
 - `optional` is a reserved word, so a literal default of "optional" needs the keyed form: `|default:optional`.
 
@@ -663,7 +682,7 @@ Mix single-line and multi-line in one format:
 **Keyboard:** submit with **Ctrl/Cmd+Enter**; plain **Enter** adds a newline.
 **Tab** inserts a tab character (with a selection, it indents every touched
 line), and **Shift+Tab** moves focus out of the field. See
-[Controlling Prompts](/docs/ControllingPrompts/#submit-keys) for all prompt
+[Controlling prompts](/docs/ControllingPrompts/#submit-keys) for all prompt
 shortcuts.
 
 If `|type:` is present, shorthand defaults like `|Some value` are ignored; use
@@ -688,9 +707,7 @@ id: {{VALUE:id|type:text}}
 - `|type:checkbox` (alias `|type:boolean`) shows a **true / false** picker for checkbox properties. The `|label:` becomes the picker's title, and it writes a real boolean: `done: true`.
 - `|type:text` keeps the value a **string** by writing it as a quoted YAML value (`id: "0042"`). Without it, a text property given `0042` is read as the number `42`, `true` becomes a boolean, and values starting with `#` or `[` are mis-parsed entirely.
 
-Good to know:
-
-- Plain numbers and booleans already round-trip without `|type:` - `count: {{VALUE:count}}` answered `42` becomes a Number. The `|type:` options add the right widget and validation, and `|type:text` fixes the cases Obsidian would otherwise mis-read.
+- Plain numbers and booleans already round-trip without `|type:`: `count: {{VALUE:count}}` answered `42` becomes a Number. The `|type:` options add the right widget and validation, and `|type:text` fixes the cases Obsidian would otherwise mis-read.
 - Dates like `2025-12-25` are always kept as text by Obsidian, so they never need `|type:text`.
 - `|min:`, `|max:`, and `|step:` are only treated as numeric options together with `|type:number` or `|type:slider`. Without those, they keep their old meaning as ordinary text.
 
@@ -710,7 +727,7 @@ Transforms the answer's casing. Styles: `kebab`, `snake`, `camel`, `pascal`,
 #### Trim stray spaces: `|trim` {#value-trim}
 
 `|trim` removes leading and trailing whitespace from the answer for that one
-placeholder - useful in file names, links, and properties where an accidental
+placeholder. Use it in file names, links, and properties where an accidental
 space from a mobile keyboard would create a different note.
 
 ```markdown
@@ -738,12 +755,12 @@ to nothing instead of blocking the run. Works on `{{VALUE}}`/`{{NAME}}`,
 
 What `optional` changes:
 
-- **Prompts gain a Skip button** (and a hint line). Skipping - or submitting empty - counts as an answer: the placeholder becomes nothing, and you aren't asked again for the same variable later in the run.
+- **Prompts gain a Skip button** (and a hint line). Skipping, or submitting empty, counts as an answer: the placeholder becomes nothing, and you aren't asked again for the same variable later in the run.
 - **Empty beats the default.** With a default, the default is pre-filled; clearing it and submitting yields empty. (Required prompts keep the old behavior: empty falls back to the default.)
-- **Optional dates accept a blank** instead of failing the run. A typo like "tomorow" still errors - only blank means "leave empty".
+- **Optional dates accept a blank** instead of failing the run. A typo like "tomorow" still errors. Only blank means "leave empty".
 - **Option lists** show a skip shortcut in the footer (Ctrl/Cmd+Shift+Enter) instead of forcing a pick.
 - **The one-page input form** shows an "(optional)" badge; optional dropdowns get a "Skip (leave empty)" entry.
-- **Esc still cancels the whole run** - skipping is an answer, cancelling is not.
+- **Esc still cancels the whole run**: skipping is an answer, cancelling is not.
 
 :::tip[Make decoration disappear with the answer]
 Put literal text inside the date format using square brackets:
@@ -753,19 +770,17 @@ Put literal text inside the date format using square brackets:
 ```
 
 An answered date renders `📅 2026-06-14`; a skipped date renders nothing at
-all - the emoji vanishes with it. Works for prefixes like `[Due: ]YYYY-MM-DD`
+all, and the emoji vanishes with it. Works for prefixes like `[Due: ]YYYY-MM-DD`
 too.
 :::
 
-Good to know:
-
 - The keyed form `|optional:false` turns the flag off explicitly (useful when a shared snippet adds it).
 - The flag sits happily next to a shorthand default: `{{VALUE:reminder|call mom|optional}}`. Because `optional` is reserved, a literal default of "optional" needs `{{VALUE:x|default:optional}}`.
-- **Scripting:** setting a variable to the empty string (`params.variables.myVar = ""`) counts as "answered, empty" for every placeholder type, including `{{VDATE}}` - it renders empty instead of prompting. To force a prompt, leave the variable unset (or `delete` it / set it to `undefined`). The old workaround of assigning a single space still works but is no longer needed.
+- **Scripting:** setting a variable to the empty string (`params.variables.myVar = ""`) counts as "answered, empty" for every placeholder type, including `{{VDATE}}`: it renders empty instead of prompting. To force a prompt, leave the variable unset (or `delete` it / set it to `undefined`). The old workaround of assigning a single space still works but is no longer needed.
 
 ## The note you ran QuickAdd from
 
-These placeholders read from the **active note** - the one that was focused
+These placeholders read from the **active note**, the one that was focused
 when you triggered QuickAdd.
 
 ### A link to the note: `{{LINKCURRENT}}` {#linkcurrent}
@@ -786,7 +801,7 @@ placeholder becomes empty instead of erroring when no note is focused.
 ### A link to the current section: `{{LINKSECTION}}` {#linksection}
 
 Like `{{LINKCURRENT}}`, but links to the **heading your cursor is under**, in
-`[[Note#Heading]]` format - clicking the link jumps to that section instead of
+`[[Note#Heading]]` format. Clicking the link jumps to that section instead of
 the top of the file.
 
 It picks the nearest heading at or above the cursor. With the cursor above the
@@ -800,7 +815,7 @@ section. Honors the same required/optional behavior as `{{LINKCURRENT}}`.
 
 The active note's file name, without the extension: `Notes from
 {{FILENAMECURRENT}}`. Honors the same required/optional behavior as
-`{{LINKCURRENT}}` - when optional and no note is active, it becomes empty.
+`{{LINKCURRENT}}`: when optional and no note is active, it becomes empty.
 
 In a Template [File name](/docs/Choices/TemplateChoice/#optional),
 `{{FILENAMECURRENT}}/{{VALUE}}` creates the new note under a folder named after
@@ -829,7 +844,7 @@ Works in capture targets, file name formats, note bodies and capture formats,
 and Template choice folder paths (like `{{FOLDERCURRENT}}/Subnotes`).
 
 **No active note:** in paths (capture targets, file names, folder paths) a
-missing active note always stops the run with a clear error - it never falls
+missing active note always stops the run with a clear error. It never falls
 back to the vault root. In note bodies it honors the same required/optional
 behavior as `{{LINKCURRENT}}`.
 
@@ -857,9 +872,9 @@ the *active* note's folder, use [`{{FOLDERCURRENT}}`](#foldercurrent).)
 
 Where it has a value:
 
-- **Template choices** - in the file name format (the folder is resolved before the name is built) and in the template body.
-- **Capture** - in the capture body, where it becomes the destination file's folder.
-- **Apply template to a note** - the target note's folder.
+- **Template choices**: in the file name format (the folder is resolved before the name is built) and in the template body.
+- **Capture**: in the capture body, where it becomes the destination file's folder.
+- **Apply template to a note**: the target note's folder.
 
 Where it stays empty: the capture **Capture to** field (that field is what
 *chooses* the folder, so there is nothing to reference yet), the `format`
@@ -875,7 +890,7 @@ put the folder's name *into* a file name: `{{FOLDER|name}} - {{VALUE}}`.
 
 :::note
 In a Template file name format, prefixing the full path (like
-`{{FOLDER}}/{{VALUE}}`) is redundant - the note is already placed in the
+`{{FOLDER}}/{{VALUE}}`) is redundant, because the note is already placed in the
 target folder, so the leading path is stripped. Use `{{FOLDER|name}}` instead.
 :::
 
@@ -900,8 +915,8 @@ prompted to type one.
 project: {{FIELD:project}}
 ```
 
-You get a picker listing every project name already used in your vault - no
-more typos creating a second "Websiet Redesign" project.
+You get a picker listing every project name already used in your vault, so a typo can't
+create a second "Websiet Redesign" project.
 
 #### Pick several: `|multi` {#field-multi}
 
@@ -1075,7 +1090,7 @@ You pick the project once, from the values your vault already has, and
 `{{FIELD:project|default-from:active}}` pre-fills the prompt with the value
 the **active note** already has for that property. This is metadata
 inheritance: trigger a capture from a project note, and the new content
-carries the project over as the default - accept it, pick another suggestion,
+carries the project over as the default. Accept it, pick another suggestion,
 or type something else.
 
 Active note:
@@ -1101,7 +1116,7 @@ Behavior:
 - If no Markdown note is active, the note lacks the property, or the value is empty, you get a normal `{{FIELD:...}}` prompt with no default.
 - Plain string/number/boolean values are used as-is. A YAML **list** value applies only to `|multi` prompts, where each item is pre-checked in the picker; single-select prompts skip list values. Objects and null are never used.
 - The property name matches case-insensitively: `{{FIELD:Project|default-from:active}}` still reads a `project` property.
-- This differs from `|default:` (a literal value), and is deliberately not spelled `|default:current` - that would clash with "current" as a real field value.
+- This differs from `|default:` (a literal value), and is deliberately not spelled `|default:current`, because that would clash with "current" as a real field value.
 
 Combine with `|multi` to inherit a list property:
 
@@ -1132,13 +1147,13 @@ AND (all tags). Exclusions remove any matching file. Filters combine freely:
 
 Defaults work here too:
 
-- `{{FIELD:status|default:To Do}}` - put a default at the top of the suggestions; Enter accepts it.
-- `{{FIELD:status|default:Draft|default-empty:true}}` - only add the default when no values were found.
-- `{{FIELD:status|default:Draft|default-always:true}}` - keep the default first even when other suggestions exist.
-- `{{FIELD:project|default-from:active}}` - default to the active note's value ([above](#field-default-from-active)).
+- `{{FIELD:status|default:To Do}}`: put a default at the top of the suggestions; Enter accepts it.
+- `{{FIELD:status|default:Draft|default-empty:true}}`: only add the default when no values were found.
+- `{{FIELD:status|default:Draft|default-always:true}}`: keep the default first even when other suggestions exist.
+- `{{FIELD:project|default-from:active}}`: default to the active note's value ([above](#field-default-from-active)).
 
 :::caution[Beta]
-FIELD filtering is in beta and the syntax can change - leave your thoughts
+FIELD filtering is in beta and the syntax can change. Leave your thoughts
 [on issue #1429](https://github.com/chhoumann/quickadd/issues/1429).
 :::
 
@@ -1161,7 +1176,7 @@ focuses a background pane.
 
 It works when creating a Markdown note from a Template, overwriting an existing
 note, or adding the template at the top or bottom. It also works in all
-[Apply Template to Note](/docs/ApplyTemplateToNote/) modes, Capture's **At cursor**
+[Apply template to note](/docs/ApplyTemplateToNote/) modes, Capture's **At cursor**
 and **New line above/below cursor**, and included `{{TEMPLATE:...}}` content.
 
 The first marker in the note body sets the position. Additional markers in the
@@ -1225,7 +1240,7 @@ Inline scripts read the same value through
 
 `{{FILE:People}}` opens a picker listing the Markdown files in your `People`
 folder and inserts your pick. Where [`{{FIELD}}`](#field) suggests the
-*values* of a property, `{{FILE}}` suggests the notes themselves - made for
+*values* of a property, `{{FILE}}` suggests the notes themselves, for
 "metadata folders" like `People/` or `Research Topics/` where every note is an
 option. Because the options are real files, the list always reflects what
 currently exists.
@@ -1252,10 +1267,10 @@ Output modes:
 
 `|link` follows your link settings (wikilink vs Markdown, shortest path). In a
 capture it resolves relative to the capture target; in a template it resolves
-like `{{LINKCURRENT}}`. Don't wrap it in `[[ ]]` yourself - you'd get
+like `{{LINKCURRENT}}`. Don't wrap it in `[[ ]]` yourself, or you'd get
 `[[[[Tom]]]]`.
 
-Example - link a research topic in a frontmatter list (quote it so the YAML
+Example: link a research topic in a frontmatter list (quote it so the YAML
 stays valid):
 
 ```yaml
@@ -1265,15 +1280,13 @@ research-topics:
 
 Options:
 
-- `|optional` - allow skipping the pick (becomes nothing).
-- `|custom` - also allow typing a value that isn't in the folder.
-- `|multi` - pick several files. In frontmatter property positions, including a whole-token [property capture](/docs/Choices/CaptureChoice/#property), QuickAdd writes a YAML list. In note bodies, file names, and other text positions it writes comma-separated text. Combine with `|link` or `|path` to write links or paths for every pick.
-- `|type:image` - pick images instead of notes. See [Pick attachments](#file-type).
-- `|label:Pick a person` - set the picker's placeholder text.
-- `|name:<id>` - share one pick between placeholders. FILE placeholders are cached by their full definition: placeholders that differ (folder, filters, mode, or `|label:`) prompt independently, while identical ones reuse one pick. To pick **two different** people, give the placeholders different labels (`{{FILE:People|label:Author}}` and `{{FILE:People|label:Reviewer}}`). To reuse **the same** pick - say, a name in one place and a link in another - give them the same `|name:`. Placeholders sharing an id should target the same folder and filters; the shared pick is required if *any* occurrence omits `|optional`.
+- `|optional`: allow skipping the pick (becomes nothing).
+- `|custom`: also allow typing a value that isn't in the folder.
+- `|multi`: pick several files. In frontmatter property positions, including a whole-token [property capture](/docs/Choices/CaptureChoice/#property), QuickAdd writes a YAML list. In note bodies, file names, and other text positions it writes comma-separated text. Combine with `|link` or `|path` to write links or paths for every pick.
+- `|type:image`: pick images instead of notes. See [Pick attachments](#file-type).
+- `|label:Pick a person`: set the picker's placeholder text.
+- `|name:<id>`: share one pick between placeholders. FILE placeholders are cached by their full definition: placeholders that differ (folder, filters, mode, or `|label:`) prompt independently, while identical ones reuse one pick. To pick **two different** people, give the placeholders different labels (`{{FILE:People|label:Author}}` and `{{FILE:People|label:Reviewer}}`). To reuse **the same** pick (say, a name in one place and a link in another), give them the same `|name:`. Placeholders sharing an id should target the same folder and filters; the shared pick is required if *any* occurrence omits `|optional`.
 - Filters reuse the FIELD syntax: `|tag:`, `|exclude-folder:`, `|exclude-tag:`, `|exclude-file:` (each repeatable).
-
-Good to know:
 
 - The folder is the first part of the placeholder. A `|folder:` option is FIELD syntax and is ignored here.
 - The folder matches **recursively** (subfolders included). Point at a leaf folder (like `{{FILE:fields/people}}`) to scope tightly.
@@ -1343,8 +1356,8 @@ runs the usual formatting passes on the result.
 #### Label the macro's prompt: `|label:` {#macro-label}
 
 When the macro asks you to choose an export from a script,
-`{{MACRO:Choose project|label:Project}}` shows "Project" as the placeholder -
-helpful when several macro calls show similar lists.
+`{{MACRO:Choose project|label:Project}}` shows "Project" as the placeholder.
+That helps when several macro calls show similar lists.
 
 ### A snippet from settings: `{{GLOBAL_VAR:<name>}}` {#global-var}
 

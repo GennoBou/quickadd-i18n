@@ -64,7 +64,6 @@ export class MathModal extends Modal {
 		mathDiv.className = "math math-block is-loaded";
 
 		const tc = new TextAreaComponent(this.contentEl);
-		tc.inputEl.setCssStyles({ width: "100%", height: "10rem" });
 
 		this.inputEl = tc.inputEl;
 
@@ -77,11 +76,10 @@ export class MathModal extends Modal {
 
 		tc.inputEl.addEventListener("keydown", this.keybindListener);
 
-		const hintEl = this.contentEl.createDiv({
+		this.contentEl.createDiv({
 			text: t("Ctrl/Cmd+Enter to submit · Tab to jump to the cursor marker"),
 			cls: "setting-item-description",
 		});
-		hintEl.setCssStyles({ marginTop: "0.5rem" });
 
 		this.createButtonBar(this.contentEl.createDiv());
 	}
@@ -112,25 +110,17 @@ export class MathModal extends Modal {
 
 	private createButtonBar(mainContentContainer: HTMLDivElement) {
 		const buttonBarContainer: HTMLDivElement =
-			mainContentContainer.createDiv();
+			mainContentContainer.createDiv({ cls: "qa-math-actions" });
 		this.createButton(
 			buttonBarContainer,
 			t("Ok"),
 			this.submitClickCallback
-		).setCta().buttonEl.setCssStyles({ marginRight: "0" });
+		).setCta();
 		this.createButton(
 			buttonBarContainer,
 			t("Cancel"),
 			this.cancelClickCallback
 		);
-
-		buttonBarContainer.setCssStyles({
-			display: "flex",
-			flexDirection: "row-reverse",
-			justifyContent: "flex-start",
-			marginTop: "1rem",
-			gap: "0.5rem",
-		});
 	}
 
 	private submitClickCallback = (evt: MouseEvent) => this.submit();

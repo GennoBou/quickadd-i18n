@@ -1,8 +1,9 @@
 ---
-title: "Capture: Canvas Capture"
+title: Capture to Canvas cards
 description: Capture formatted text into a selected Canvas card or a specific node in a .canvas file, with supported write positions and linking
 slug: docs/Examples/Capture_CanvasCapture
 package: canvas-capture
+level: 3
 ---
 
 You end up with a Capture choice that writes into an Obsidian Canvas: either the
@@ -96,6 +97,6 @@ file to link from.
 
 ## Related docs
 
-- [Capture Choices](/docs/Choices/CaptureChoice/)
-- [Format Syntax](/docs/FormatSyntax/)
-- [Template: Create an MOC Note with a Link Dashboard](/docs/Examples/Template_CreateMOCNoteWithLinkDashboard/)
+- [Capture choices](/docs/Choices/CaptureChoice/)
+- [Format syntax](/docs/FormatSyntax/)
+- [Create an MOC dashboard note](/docs/Examples/Template_CreateMOCNoteWithLinkDashboard/)
